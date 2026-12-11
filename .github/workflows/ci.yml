@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new commit on the same branch cancels the run of the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: make all on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # diff-cover compares with the base branch
+
+      - uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Build plan
+        run: cabal configure --enable-tests && cabal build all --dry-run
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: ${{ runner.os }}-ghc-9.10.3-${{ hashFiles('cabal.project.freeze') }}
+          restore-keys: ${{ runner.os }}-ghc-9.10.3-
+
+      # The versions are those the checks were proved with on a developer
+      # machine; a newer formatter formats differently.
+      - name: Check tools
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cabal install --install-method=copy --installdir="$HOME/.local/bin" \
+            --overwrite-policy=always \
+            fourmolu-0.19.0.1 cabal-gild-1.8.4.2 hlint-3.10 weeder-2.10.0 \
+            stan-0.2.1.0 doctest-0.25.0 hpc-codecov-0.6.4.1
+          pipx install diff-cover==10.5.1
+          npm install --global prettier@3.8.3 jscpd@5.4.3
+          # cabal-audit publishes only a nightly build; the Hackage package
+          # of that name is another tool.
+          curl -fsSL -o "$HOME/.local/bin/cabal-audit" \
+            https://github.com/MangoIV/cabal-audit/releases/download/nightly/cabal-audit
+          chmod +x "$HOME/.local/bin/cabal-audit"
+
+      - name: make all
+        run: make all COMPARE_BRANCH=origin/${{ github.base_ref || 'main' }}
+
+  systems:
+    name: build and test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Build plan
+        run: cabal configure --enable-tests && cabal build all --dry-run
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: ${{ runner.os }}-ghc-9.10.3-${{ hashFiles('cabal.project.freeze') }}
+          restore-keys: ${{ runner.os }}-ghc-9.10.3-
+
+      # The same commands as the build and test targets of the Makefile
+      # (decision 0008).
+      - run: cabal build all --ghc-options=-Werror
+      - run: cabal test all --test-show-details=direct
