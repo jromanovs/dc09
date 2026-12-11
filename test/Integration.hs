@@ -162,12 +162,11 @@ spec = do
           plainNull = (" received NULL 0000 " `Text.isInfixOf`)
       (length afterCase > 10, [pair | pair@(previous, line) <- afterCase, peer previous == peer line])
         `shouldBe` (True, [])
-    it "CLI-04 check passes every judged case over UDP within the bound of nfr.md" $ \(port, _) -> do
-      start <- getMonotonicTime
-      (code, out, _) <- dc09 keyring (checkArguments port "udp")
-      finish <- getMonotonicTime
-      (code, finish - start < 60) `shouldBe` (ExitSuccess, True)
-      out `shouldSatisfy` mentions ["CHK-20"]
+    it "CLI-04 check passes every judged case over UDP and TCP within the bound of nfr.md" $ \(port, _) -> do
+      runs <- traverse (timedCheck port) ["udp", "tcp"]
+      fmap (\(code, elapsed, bound, _) -> (code, elapsed <= bound)) runs
+        `shouldBe` replicate 2 (ExitSuccess, True)
+      fmap (\(_, _, _, out) -> mentions ["CHK-20"] out) runs `shouldBe` [True, True]
     it "CLI-05 PRB-01 probe prints one line with OK, the answer and the time in milliseconds" $ \(port, _) -> do
       (code, out, _) <- dc09 keyring ["probe", local port, "--account", "1234", "--key", "panel"]
       (code, length out) `shouldBe` (ExitSuccess, 1)
@@ -222,6 +221,20 @@ spec = do
       (fmap (\(code, out, _) -> (code, mentions ["FAIL"] out)) results, finish - start < 4)
         `shouldBe` (replicate 2 (ExitFailure 4, True), True)
   where
+    -- A run of check with its time and the bound of nfr.md: every awaited
+    -- answer, the NULL after each case run included, times the timeout of
+    -- 1 second, and 1 second more for CHK-19.
+    timedCheck port protocol = do
+      start <- getMonotonicTime
+      (code, out, _) <- dc09 keyring (checkArguments port protocol <> ["--format", "json"])
+      finish <- getMonotonicTime
+      let cases' =
+            [fields | Just (Object fields) <- fmap (decodeStrict . encodeUtf8) out, KeyMap.member "case" fields]
+          awaited fields = case (KeyMap.lookup "exchanges" fields, KeyMap.lookup "verdict" fields) of
+            (Just (Array exchanges), Just (String verdict')) | verdict' /= "not run" -> length exchanges + 1
+            _ -> 0
+          bound = fromIntegral (sum (fmap awaited cases')) + 1 :: Double
+      pure (code, finish - start, bound, out)
     local port = "127.0.0.1:" <> show port
     checkArguments port protocol =
       [ "check"
