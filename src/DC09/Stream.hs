@@ -26,9 +26,11 @@ splitFrames bytes = case ByteString.elemIndex lineFeed bytes of
             | otherwise -> splitFrames (ByteString.drop 1 candidate)
 
 -- | Where the frame at the start ends, 'Nothing' to wait for more bytes, 0
--- to skip a line feed that starts no frame.
+-- to skip a line feed that starts no frame: one followed by another line
+-- feed, as a frame ended by a carriage return and a line feed leaves.
 frameEnd :: ByteString -> Maybe Int
 frameEnd candidate
+  | ByteString.indexMaybe candidate 1 == Just lineFeed = Just 0
   | Just size <- stated
   , ByteString.indexMaybe candidate (9 + size) == Just carriageReturn =
       Just (10 + size)

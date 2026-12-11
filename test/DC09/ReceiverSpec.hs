@@ -135,6 +135,10 @@ spec = do
     it "RCV-11 waits for the rest of a frame split over two segments" $ do
       let first = bytes Nothing (event False)
       splitFrames (ByteString.take 12 first) `shouldBe` ([], ByteString.take 12 first)
+    it "RCV-11 a line feed left after a carriage return does not spoil the next frame (CHK-14)" $ do
+      let first = bytes Nothing (event False)
+          second = bytes Nothing (supervision Null False)
+      fst (splitFrames (first <> "\n" <> second)) `shouldBe` [first, second]
   where
     later = addUTCTime 3600 noon
     random = ByteString.replicate 16 9
