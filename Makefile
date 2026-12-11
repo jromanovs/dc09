@@ -3,9 +3,11 @@ HS_FILES := $(shell find app src test -name '*.hs')
 TEST_MODULES := $(shell find test -name '*Spec.hs' -not -name Spec.hs | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
 COMPARE_BRANCH ?= main
 # One set of compiler flags for build and test, and a build folder of its own
-# for coverage: changed flags rebuild every module.
+# for coverage: changed flags rebuild every module. The coverage build also
+# writes its .hie files apart, or weeder and stan would read them.
 GHC_FLAGS := --ghc-options=-Werror
 COVERAGE_BUILD := dist-coverage
+COVERAGE_FLAGS := $(GHC_FLAGS) --ghc-options=-hiedir=$(COVERAGE_BUILD)/hie
 
 .PHONY: all text format-check lint build dead static test coverage diff doctest duplication audit format clean help
 
@@ -34,7 +36,7 @@ test:  ## unit and integration tests
 	cabal test all $(GHC_FLAGS) --test-show-details=direct
 
 coverage:  ## tests with coverage, written to lcov.info
-	cabal test all $(GHC_FLAGS) --builddir=$(COVERAGE_BUILD) --enable-coverage --test-show-details=direct
+	cabal test all $(COVERAGE_FLAGS) --builddir=$(COVERAGE_BUILD) --enable-coverage --test-show-details=direct
 	hpc-codecov --format=lcov --out=lcov.info --build=$(COVERAGE_BUILD) --exclude=Main --exclude=Paths_dc09 \
 	    $(addprefix --exclude=,$(TEST_MODULES)) cabal:spec
 
