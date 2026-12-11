@@ -94,7 +94,10 @@ all` runs, in this order:
    HPC report into `lcov.info`), and `diff-cover`;
 7. `doctest`;
 8. `jscpd`;
-9. `cabal-audit`.
+9. `cabal-audit`, through `scripts/audit`: an advisory fails the check
+   unless `audit-exceptions.txt` accepts it with its reason, and an
+   accepted advisory that is no longer reported fails it too, so that its
+   line is removed.
 
 Before every record the hook `.githooks/pre-commit` runs the text check on
 the staged files and `make format-check lint build test`.
