@@ -28,14 +28,23 @@ library
   ghc-options: -hiedir=.hie/library
   exposed-modules:
     DC09.Checksum
+    DC09.Cipher
     DC09.CLI
+    DC09.Hex
+    DC09.Refusal
+    DC09.Timestamp
 
   other-modules: Paths_dc09
   autogen-modules: Paths_dc09
   build-depends:
     base >=4.20 && <4.21,
     bytestring >=0.12 && <0.13,
+    containers >=0.7 && <0.8,
+    crypton >=1.1 && <1.2,
+    megaparsec >=9.7 && <9.9,
     optparse-applicative >=0.19 && <0.20,
+    text >=2.1 && <2.2,
+    time >=1.12 && <1.13,
 
 executable dc09
   import: warnings
@@ -54,11 +63,16 @@ test-suite spec
   main-is: Spec.hs
   other-modules:
     DC09.ChecksumSpec
+    DC09.CipherSpec
     DC09.CLISpec
+    DC09.TimestampSpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
     base,
+    bytestring,
     dc09,
     hspec >=2.11 && <2.12,
     optparse-applicative,
+    text,
+    time,
