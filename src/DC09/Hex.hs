@@ -1,6 +1,6 @@
 -- | Hexadecimal digits: read in either case, written in upper case
 -- (SPECIFICATION.md, FRM-08).
-module DC09.Hex (decodeHex, encodeHex, isHexDigit, hexValue, showHex) where
+module DC09.Hex (decodeHex, encodeHex, isHexDigit, hexValue, showHex, showDecimal) where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -45,6 +45,15 @@ showHex :: Int -> Integer -> ByteString
 showHex width number =
   ByteString.pack
     [digit (fromIntegral ((number `shiftR` (4 * place)) .&. 15)) | place <- [width - 1, width - 2 .. 0]]
+
+-- | A number as decimal digits of the given width, with leading zeros.
+--
+-- >>> showDecimal 4 7
+-- "0007"
+showDecimal :: Int -> Integer -> ByteString
+showDecimal width number =
+  ByteString.pack
+    [0x30 + fromIntegral ((number `div` (10 ^ place)) `mod` 10) | place <- [width - 1, width - 2 .. 0]]
 
 digit :: Word8 -> Word8
 digit value

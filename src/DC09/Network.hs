@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | TCP and UDP sockets (SPECIFICATION.md, RCV-11, TX-06; decision 0003).
 -- The only module that knows the network library.
@@ -29,6 +30,7 @@ import GHC.Clock (getMonotonicTime)
 import Network.Socket
   ( AddrInfo (..)
   , Family (..)
+  , HostAddress
   , SockAddr (..)
   , Socket
   , SocketOption (..)
@@ -45,7 +47,6 @@ import Network.Socket
   , setSocketOption
   , socket
   , socketPort
-  , tupleToHostAddress
   )
 import Network.Socket.ByteString (recv, recvFrom, sendAll, sendAllTo)
 import System.Timeout (timeout)
@@ -172,7 +173,7 @@ serve port' idle ready handler = do
   where
     bound kind = bracketOnError (socket AF_INET kind defaultProtocol) close $ \socket' -> do
       setSocketOption socket' ReuseAddr 1
-      bind socket' (SockAddrInet (fromIntegral port') (tupleToHostAddress (0, 0, 0, 0)))
+      bind socket' (SockAddrInet (fromIntegral port') everyAddress)
       when (kind == Stream) (listen socket' 64)
       pure socket'
     connections tcp = forever $ do
@@ -203,11 +204,15 @@ serve port' idle ready handler = do
         Right answer -> traverse_ reply answer
         Left (_ :: SomeException) -> pure ()
 
--- | A TCP port of 127.0.0.1 that nothing listens on now.
+-- | A TCP port that nothing listens on now.
 freePort :: IO Int
 freePort = bracket (socket AF_INET Stream defaultProtocol) close $ \socket' -> do
-  bind socket' (SockAddrInet 0 (tupleToHostAddress (127, 0, 0, 1)))
+  bind socket' (SockAddrInet 0 everyAddress)
   fromIntegral <$> socketPort socket'
+
+-- | The IPv4 address 0.0.0.0: every address of the machine.
+everyAddress :: HostAddress
+everyAddress = 0
 
 micro :: NominalDiffTime -> Int
 micro limit = max 0 (round (limit * 1000000))

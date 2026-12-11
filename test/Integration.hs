@@ -240,7 +240,7 @@ identifiers specification =
   [ identifier'
   | piece <- drop 1 (Text.splitOn "**" specification)
   , let identifier' = Text.takeWhile (/= '*') piece
-  , Text.length identifier' == 6
+  , Text.compareLength identifier' 6 == EQ
   , Text.all isUpper (Text.take 3 identifier')
   , Text.take 1 (Text.drop 3 identifier') == "-"
   , Text.all isDigit (Text.drop 4 identifier')
@@ -268,30 +268,40 @@ testFiles package =
 -- | A listener on a free port with the keys of 'keyring' for the account
 -- 1234, plain events allowed for it; its output is collected.
 withListener :: ((Int, IORef [Text]) -> IO ()) -> IO ()
-withListener test = do
-  port <- freePort
-  (environment, heard, _, _) <- program keyring Map.empty
-  let arguments =
-        [ "listen"
-        , show port
-        , "--account-key"
-        , "1234=k128"
-        , "--account-key"
-        , "1234=k192"
-        , "--account-key"
-        , "1234=k256"
-        , "--allow-plain"
-        , "1234"
-        ]
-  bracket (forkIO (void (run environment arguments))) killThread $ \_ -> do
-    waitFor heard 50
-    test (port, heard)
+withListener test = attempt (5 :: Int) []
   where
+    -- A free port can be taken by another socket before the listener
+    -- binds it: such a start is tried again on another port, and the
+    -- test fails with what the listener said only after five.
+    attempt tries complaints = do
+      port <- freePort
+      (environment, heard, err, _) <- program keyring Map.empty
+      bracket (forkIO (void (run environment (arguments port)))) killThread $ \_ -> do
+        started <- waitFor heard (50 :: Int)
+        said <- readIORef err
+        if started
+          then test (port, heard)
+          else
+            if tries > 1
+              then attempt (tries - 1) (complaints <> said)
+              else (complaints <> said) `shouldBe` ["listening"]
+    arguments port =
+      [ "listen"
+      , show port
+      , "--account-key"
+      , "1234=k128"
+      , "--account-key"
+      , "1234=k192"
+      , "--account-key"
+      , "1234=k256"
+      , "--allow-plain"
+      , "1234"
+      ]
     waitFor heard tries = do
       said <- readIORef heard
-      if mentions ["listening"] said || tries <= (0 :: Int)
-        then pure ()
-        else threadDelay 100000 >> waitFor heard (tries - 1)
+      if mentions ["listening"] said
+        then pure True
+        else if tries <= 0 then pure False else threadDelay 100000 >> waitFor heard (tries - 1)
 
 dc09 :: [(Text, Text)] -> [String] -> IO (ExitCode, [Text], [Text])
 dc09 keys' = dc09With (keys', Map.empty)

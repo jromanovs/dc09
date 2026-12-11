@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The frame: its fields, the decoder and the encoder (SPECIFICATION.md,
@@ -34,7 +35,7 @@ module DC09.Frame
 import Control.Monad (unless, when)
 import DC09.Checksum (checksum)
 import DC09.Cipher (Key, decrypt, encrypt)
-import DC09.Hex (decodeHex, encodeHex, hexValue, isHexDigit, showHex)
+import DC09.Hex (decodeHex, encodeHex, hexValue, isHexDigit, showDecimal, showHex)
 import DC09.Refusal (Parser, Refusal (..), parseWith, refuse, within)
 import DC09.Refusal qualified as Field
 import DC09.Timestamp (Timestamp, formatTimestamp, timestampParser)
@@ -166,7 +167,7 @@ readEnvelope = parseWith Field.LineFeed 0 $ do
   pure (Envelope (fromInteger received) (checksum counted') (fromInteger stated) counted')
   where
     hexDigits width =
-      foldl (\total digit -> total * 16 + toInteger (fromMaybe 0 (hexValue digit))) 0
+      foldl' (\total digit -> total * 16 + toInteger (fromMaybe 0 (hexValue digit))) 0
         <$> count width (satisfy isHexDigit)
 
 -- | The counted characters as a frame, and the key that decrypted them.
@@ -252,7 +253,7 @@ sequenceParser :: Rules -> Kind -> Parser Sequence
 sequenceParser rules kind' = do
   start <- getOffset
   digits <- within Field.Sequence "four decimal digits expected" (count 4 digitChar)
-  let number = foldl (\total digit -> total * 10 + fromIntegral (digit - ascii '0')) 0 digits
+  let number = foldl' (\total digit -> total * 10 + fromIntegral (digit - ascii '0')) 0 digits
   when (strict rules && number /= 0 && kind' `elem` [Null, Xnm, Nak]) $
     refuse Field.Sequence start "0000 expected in a supervision message and a negative acknowledgement"
   pure (Sequence number)
@@ -383,18 +384,17 @@ render key' random frame' = (header <>) . ("[" <>) <$> body
       "\""
         <> tokenName (token frame')
         <> "\""
-        <> Char8.pack (padded (sequenceNumber sequence'))
+        <> showDecimal 4 (toInteger (sequenceNumber sequence'))
         <> maybe "" (("R" <>) . hexText) receiver
         <> "L"
         <> hexText prefix'
         <> "#"
         <> hexText account'
-    padded number = let digits = show number in replicate (4 - length digits) '0' <> digits
     rest =
       dataBlock frame'
         <> "]"
         <> foldMap block (extendedBlocks frame')
-        <> foldMap formatTimestamp (timestamp frame')
+        <> maybe "" formatTimestamp (timestamp frame')
     block (ExtendedBlock letter' content') = "[" <> Char8.singleton letter' <> content' <> "]"
     body = case (token frame', key') of
       (Token (Unknown _) _, _) -> Right (dataBlock frame')

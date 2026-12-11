@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | Why a frame was not read: the field, its position and the reason
 -- (SPECIFICATION.md, FRM-01). Every parser of a field reports through
@@ -48,7 +49,7 @@ data Field
   | CarriageReturn
   | Decryption
   | Key
-  deriving (Bounded, Enum, Eq, Ord, Show)
+  deriving (Eq, Ord, Show)
 
 -- | The name a refusal gives the field.
 fieldName :: Field -> Text

@@ -42,7 +42,7 @@ parseKey given = maybe (Left keyForms) Right $ case Text.stripPrefix "text:" giv
     | Text.all (\c -> isAscii c && isPrint c) text -> makeKey (encodeUtf8 text)
     | otherwise -> Nothing
   Nothing
-    | Text.length given `elem` [32, 48, 64] -> decodeHex (encodeUtf8 given) >>= makeKey
+    | any ((== EQ) . Text.compareLength given) [32, 48, 64] -> decodeHex (encodeUtf8 given) >>= makeKey
     | otherwise -> Nothing
 
 -- | The accepted forms of a key, for messages.

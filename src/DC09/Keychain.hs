@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | Keys from the macOS keychain or the environment (SPECIFICATION.md,
 -- CLI-08; decision 0006). The only module that runs the @security@

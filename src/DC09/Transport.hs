@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | The two protocols a frame travels over and the address of the other
 -- side, as a user gives it (SPECIFICATION.md, RCV-11, TX-06).
@@ -23,12 +24,18 @@ data Endpoint = Endpoint {host :: String, port :: String}
 -- >>> parseEndpoint "[::1]:5000"
 -- Right (Endpoint {host = "::1", port = "5000"})
 parseEndpoint :: String -> Either Text Endpoint
-parseEndpoint text = case break (== ']') text of
-  ('[' : address, ']' : ':' : number) | validPort number -> Right (Endpoint address number)
-  _ -> case break (== ':') (reverse text) of
-    (reversedPort, ':' : reversedHost)
-      | validPort (reverse reversedPort) && not (null reversedHost) && ':' `notElem` reversedHost ->
-          Right (Endpoint (reverse reversedHost) (reverse reversedPort))
-    _ -> Left ("HOST:PORT expected, such as 127.0.0.1:5000 or [::1]:5000, not " <> Text.pack text)
+parseEndpoint given = case Text.breakOnEnd ":" text of
+  (front, number)
+    | validPort number
+    , Just host' <- hostOf (Text.dropEnd 1 front) ->
+        Right (Endpoint (Text.unpack host') (Text.unpack number))
+  _ -> Left ("HOST:PORT expected, such as 127.0.0.1:5000 or [::1]:5000, not " <> text)
   where
-    validPort number = not (null number) && all isDigit number && length number <= 5
+    text = Text.pack given
+    hostOf candidate
+      | Just inner <- Text.stripPrefix "[" candidate >>= Text.stripSuffix "]"
+      , not (Text.null inner) =
+          Just inner
+      | not (Text.null candidate) && not (":" `Text.isInfixOf` candidate) = Just candidate
+      | otherwise = Nothing
+    validPort number = not (Text.null number) && Text.all isDigit number && Text.compareLength number 5 /= GT

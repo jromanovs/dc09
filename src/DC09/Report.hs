@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | What the commands print, as text or as one JSON object a line
 -- (SPECIFICATION.md, CLI-01 to CLI-06). Every builder gives both forms, so
@@ -55,6 +56,7 @@ import Data.Aeson.Key qualified as Key
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -115,7 +117,7 @@ decodedRecord names (Right decoded) =
             <> lengthText (ByteString.length (counted envelope'))
         )
       ]
-    keyLine = foldMap (\key' -> [("key", Text.pack (show key'))]) (key decoded)
+    keyLine = [("key", Text.pack (show key')) | Just key' <- [key decoded]]
     eventLines = [("event", text) | text <- eventText names frame']
 
 frameLines :: Frame -> [(Text, Text)]
@@ -130,7 +132,7 @@ frameLines frame' =
     <> [ ("extended", "[" <> Text.singleton letter' <> "] " <> windows content')
        | ExtendedBlock letter' content' <- extendedBlocks frame'
        ]
-    <> foldMap (\stamp -> [("timestamp", windows (formatTimestamp stamp))]) (timestamp frame')
+    <> [("timestamp", windows (formatTimestamp stamp)) | Just stamp <- [timestamp frame']]
 
 frameFields :: Frame -> [(Aeson.Key, Value)]
 frameFields frame' =
@@ -167,7 +169,7 @@ eventText names frame'
         ]
       Raw bytes -> [windows bytes]
   where
-    siaBlock (Code code number) = windows code <> foldMap ((" " <>) . windows) number <> named code
+    siaBlock (Code code number) = windows code <> maybe "" ((" " <>) . windows) number <> named code
     siaBlock (Text bytes) = windows bytes
     named code = maybe "" (\name -> " (" <> name <> ")") (names >>= (`nameOf` code))
 
@@ -344,7 +346,7 @@ caseRecord context case' exchanges verdict' =
         ]
 
 verdictText :: Verdict -> Text
-verdictText verdict' = verdictName verdict' <> foldMap (": " <>) (verdictDetail verdict')
+verdictText verdict' = verdictName verdict' <> maybe "" (": " <>) (verdictDetail verdict')
 
 verdictName :: Verdict -> Text
 verdictName = \case
@@ -367,10 +369,8 @@ checkSummary verdicts =
     [Text.intercalate ", " [name <> " " <> showNumber count | (name, count) <- counts]]
     (object [Key.fromText (Text.replace " " "_" name) .= count | (name, count) <- counts])
   where
-    counts =
-      [ (name, length (filter ((== name) . verdictName) verdicts))
-      | name <- ["passed", "failed", "reported", "not run"]
-      ]
+    tally = Map.fromListWith (+) [(verdictName verdict', 1 :: Int) | verdict' <- verdicts]
+    counts = [(name, Map.findWithDefault 0 name tally) | name <- ["passed", "failed", "reported", "not run"]]
 
 -- | The one line of @probe@ (CLI-05).
 probeRecord :: Bool -> Text -> Int -> Record

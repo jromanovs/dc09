@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | The data of an event (SPECIFICATION.md, section 8). The program has no
 -- table of event names; a user may give one (PAY-03).

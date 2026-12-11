@@ -1,4 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE StrictData #-}
 
 -- | The transmitter: one pure function from the settings, the state of the
 -- message in flight and an input to the new state and the actions

@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | The command line: parses the arguments, reads the clock, the random
 -- source, keys and files, and hands the work to the library (decision
@@ -85,7 +86,7 @@ import Data.Foldable (traverse_)
 import Data.Functor ((<&>))
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, maybeToList)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -406,9 +407,10 @@ wordReader words' = eitherReader $ \given ->
 
 hexReader :: Int -> Int -> ReadM HexNumber
 hexReader shortest longest = eitherReader $ \given ->
-  case makeHexNumber (encodeUtf8 (Text.pack given)) of
-    Just number | length given >= shortest && length given <= longest -> Right number
-    _ -> Left (show shortest <> " to " <> show longest <> " hexadecimal digits expected")
+  let digits = encodeUtf8 (Text.pack given)
+   in case makeHexNumber digits of
+        Just number | ByteString.length digits >= shortest && ByteString.length digits <= longest -> Right number
+        _ -> Left (show shortest <> " to " <> show longest <> " hexadecimal digits expected")
 
 numberReader :: Int -> Int -> ReadM Int
 numberReader lowest highest = eitherReader $ \given -> case readMaybe given of
@@ -428,7 +430,7 @@ accountKeyReader :: ReadM (HexNumber, Text)
 accountKeyReader = eitherReader $ \given -> case break (== '=') given of
   (number, '=' : name)
     | Just account' <- makeHexNumber (encodeUtf8 (Text.pack number))
-    , length number >= 3 ->
+    , ByteString.length (encodeUtf8 (Text.pack number)) >= 3 ->
         Right (account', Text.pack name)
   _ -> Left "ACCOUNT=NAME expected, such as 1234=panel"
 
@@ -451,10 +453,10 @@ emit environment format' = traverse_ (say environment) . render format'
 withKeys :: Environment -> [Text] -> ([Key] -> IO Outcome) -> IO Outcome
 withKeys environment names next = go names []
   where
-    go [] found = next (reverse found)
+    go [] found = next found
     go (name : rest) found =
       findKey (keys environment) name >>= \case
-        Right key' -> go rest (key' : found)
+        Right key' -> go rest (found <> [key'])
         Left (Missing why) -> complain environment why >> pure Exit.KeyMissing
         Left (Malformed why) -> complain environment why >> pure Exit.KeyMissing
 
@@ -554,7 +556,7 @@ withLink environment format' target next =
 
 sendCommand :: Environment -> Format -> SendOptions -> IO Outcome
 sendCommand environment format' options =
-  withKeys environment (foldMap pure (sendKey options)) $ \keys' ->
+  withKeys environment (maybeToList (sendKey options)) $ \keys' ->
     withLink environment format' (sendTarget options) $ \link -> do
       let template' = templateOf (sendTarget options) (sendKind options) (dataText options)
           message' = Message template' {token = (token template') {encrypted = not (null keys')}} (safeFirst keys')
@@ -668,7 +670,7 @@ checkCommand environment format' options =
 
 probeCommand :: Environment -> Format -> ProbeOptions -> IO Outcome
 probeCommand environment format' options =
-  withKeys environment (foldMap pure (probeKey options)) $ \keys' -> do
+  withKeys environment (maybeToList (probeKey options)) $ \keys' -> do
     start <- getMonotonicTime
     let elapsed = (\finish -> round ((finish - start) * 1000)) <$> getMonotonicTime
         target = probeTarget options

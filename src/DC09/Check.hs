@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | The cases of @check@ (SPECIFICATION.md, section 10). A case is a plan
 -- of frames; the answer expected for each frame is the answer of the
@@ -168,7 +169,9 @@ cases context =
            Step Separately (sealedAt key (-600)) True
              : [each [sealedAt key offset] | offset <- [15, -35, 25, -45]]
        , withKey "CHK-12" "encrypted event with another key of the same length" ["5.6.2.4"] True $ \key ->
-           [ each [\moment -> foldMap (\other -> sealed other moment (event SiaDcs 12)) (anotherKey key moment)]
+           [ each
+               [ \moment -> [bytes | Just other <- [anotherKey key moment], bytes <- sealed other moment (event SiaDcs 12)]
+               ]
            ]
        , reported
            "CHK-13"

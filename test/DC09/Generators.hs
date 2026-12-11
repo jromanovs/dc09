@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 
 -- | Generated frames and helpers that build frames by hand, shared by the
 -- specs.
@@ -31,7 +32,6 @@ import DC09.Hex (encodeHex, showHex)
 import DC09.Timestamp (Timestamp, toTimestamp)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.ByteString.Char8 qualified as Char8
 import Data.Either (fromRight)
 import Data.Maybe (fromMaybe)
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian, secondsToDiffTime)
@@ -113,7 +113,7 @@ genAddress =
 genHex :: Int -> Int -> Gen HexNumber
 genHex shortest longest = do
   size <- choose (shortest, longest)
-  hexNumber . Char8.pack <$> vectorOf size (elements "0123456789ABCDEF")
+  hexNumber . ByteString.pack <$> vectorOf size (elements (ByteString.unpack "0123456789ABCDEF"))
 
 -- | Data of a data block or an extended data block: printable ASCII and
 -- the assigned characters of Windows-1252 above 127.
