@@ -1,0 +1,6 @@
+#!/bin/sh
+# The checks that take seconds run before every record; `make all` and CI
+# run the rest. Enable once per clone: git config core.hooksPath .githooks
+set -eu
+scripts/check-text
+make --no-print-directory format-check lint build test
