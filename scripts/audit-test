@@ -1,0 +1,39 @@
+#!/bin/sh
+# Tests of scripts/audit on saved cabal-audit reports (scripts/fixtures/audit).
+# Prints one line per case; exits 1 if any case fails.
+set -eu
+
+fixtures=scripts/fixtures/audit
+exceptions=$fixtures/exceptions.txt
+failures=0
+
+# expect NAME REPORT EXIT TEXT: scripts/audit on REPORT exits with EXIT and
+# prints TEXT (an empty TEXT is not checked).
+expect() {
+  name=$1 report=$2 want_exit=$3 want_text=$4
+  set +e
+  output=$(scripts/audit "$fixtures/$report" "$exceptions" 2>&1)
+  got_exit=$?
+  set -e
+  if [ "$got_exit" -ne "$want_exit" ]; then
+    echo "FAIL $name: exit $got_exit, expected $want_exit"
+    echo "$output" | sed 's/^/  /'
+    failures=$((failures + 1))
+  elif [ -n "$want_text" ] && ! printf '%s\n' "$output" | grep -qF -- "$want_text"; then
+    echo "FAIL $name: no \"$want_text\" in the output"
+    echo "$output" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok   $name"
+  fi
+}
+
+expect "only accepted advisories pass" accepted-only.json 0 ""
+expect "a new advisory fails and is named" new-advisory.json 1 \
+  "HSEC-0000-0001 example-1.0.0.0: fixture new advisory"
+expect "an accepted advisory no longer reported fails" none.json 1 \
+  "HSEC-2023-0007 is no longer reported"
+expect "a report that is not JSON fails" broken.json 1 \
+  "is not a cabal-audit JSON report"
+
+[ "$failures" -eq 0 ]

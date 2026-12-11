@@ -1,0 +1,3 @@
+# Fixture: the accepted advisories of the tests of scripts/audit.
+
+HSEC-2023-0007 accepted in the fixture
