@@ -126,8 +126,7 @@ genText inDataBlock longest = do
         byte `notElem` [0x5B, 0x5D, 0x81, 0x8D, 0x8F, 0x90, 0x9D]
           && (inDataBlock || byte /= 0x7C)
       cleaned = ByteString.filter allowed text
-  pure
-    (if inDataBlock && ByteString.take 1 cleaned == "|" then ByteString.drop 1 cleaned else cleaned)
+  pure (if inDataBlock then ByteString.dropWhile (== 0x7C) cleaned else cleaned)
 
 genBlock :: Gen ExtendedBlock
 genBlock = ExtendedBlock <$> elements ['A' .. 'Z'] <*> genText False 30
