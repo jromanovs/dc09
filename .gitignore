@@ -1,0 +1,4 @@
+dist-newstyle/
+.hie/
+*.tix
+lcov.info
