@@ -1,0 +1,43 @@
+cabal-version: 3.4
+name: dc09
+version: 0.1.0.0
+synopsis: SIA DC-09 alarm reporting: decode, send, listen, check and probe
+category: Network
+build-type: Simple
+extra-doc-files: README.md
+
+common warnings
+  default-language: GHC2021
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wmissing-export-lists
+    -Wpartial-fields
+    -Wredundant-constraints
+    -Wunused-packages
+    -fwrite-ide-info
+    -hiedir=.hie
+
+library
+  import: warnings
+  hs-source-dirs: src
+  exposed-modules: DC09.Checksum
+  build-depends:
+    base >=4.20 && <4.21,
+    bytestring >=0.12 && <0.13,
+
+test-suite spec
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Spec.hs
+  other-modules: DC09.ChecksumSpec
+  build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
+  build-depends:
+    base,
+    bytestring,
+    dc09,
+    hspec >=2.11 && <2.12,
