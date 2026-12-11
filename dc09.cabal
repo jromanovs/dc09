@@ -25,8 +25,8 @@ library
   import: warnings
   hs-source-dirs: src
   exposed-modules:
-    DC09.CLI
     DC09.Checksum
+    DC09.CLI
 
   other-modules: Paths_dc09
   autogen-modules: Paths_dc09
@@ -49,8 +49,8 @@ test-suite spec
   hs-source-dirs: test
   main-is: Spec.hs
   other-modules:
-    DC09.CLISpec
     DC09.ChecksumSpec
+    DC09.CLISpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:

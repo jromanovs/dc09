@@ -1,8 +1,8 @@
 module DC09.CLISpec (spec) where
 
+import DC09.CLI (programInfo)
 import Data.Char (isDigit)
 import Data.List (stripPrefix)
-import DC09.CLI (programInfo)
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure, renderFailure)
 import System.Exit (ExitCode (..))
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
