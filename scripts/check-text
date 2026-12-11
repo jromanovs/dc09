@@ -1,0 +1,102 @@
+#!/bin/sh
+# Checks the text files named as arguments, or the files staged for a
+# record when there are none. CI runs it over every tracked file.
+set -eu
+
+said=$(mktemp)
+words=$(mktemp)
+trap 'rm -f "$said" "$words"' EXIT
+
+# The list names what must never be published, so it lives outside the
+# repository and CI runs without it.
+list="${XDG_CONFIG_HOME:-$HOME/.config}/git/forbidden-words"
+
+if [ "$#" -eq 0 ]; then
+  staged=$(git diff --cached --name-only --diff-filter=ACMR)
+  while IFS= read -r file; do
+    [ -n "$file" ] && set -- "$@" "$file"
+  done <<STAGED
+$staged
+STAGED
+fi
+
+for file do
+  shift
+  if [ -f "$file" ] && grep -Iq '' "$file"; then
+    set -- "$@" "$file"
+  fi
+done
+[ "$#" -gt 0 ] || exit 0
+
+gate() {
+  name="$1"
+  shift
+  if "$@" >"$said" 2>&1; then
+    printf '  %s\n' "$name"
+    return 0
+  fi
+  printf '\n%s: failed\n\n' "$name" >&2
+  cat "$said" >&2
+  exit 1
+}
+
+no_trailing_whitespace() {
+  ! grep -nHE '[[:blank:]]+$' -- "$@"
+}
+
+newline_at_end() {
+  missing=0
+  for file do
+    if [ -n "$(tail -c 1 "$file")" ]; then
+      printf '%s: no newline at end of file\n' "$file"
+      missing=1
+    fi
+  done
+  return "$missing"
+}
+
+# Addresses under the reserved example domains and GitHub's noreply domain
+# reach nobody's mailbox.
+no_mail_addresses() {
+  ! grep -noHE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- "$@" |
+    grep -viE '@(example\.(com|org|net)|users\.noreply\.github\.com)$'
+}
+
+# A blank line in a pattern list matches every line, so only real entries
+# go to grep.
+no_forbidden_words() {
+  grep -vE '^[[:space:]]*(#|$)' "$list" >"$words" || return 0
+  ! grep -nHiwF -f "$words" -- "$@"
+}
+
+only_keyboard_characters() {
+  ! LC_ALL=C grep -nH '[^[:print:][:space:]]' -- "$@"
+}
+
+gate "Trailing whitespace" no_trailing_whitespace "$@"
+gate "Newline at end of file" newline_at_end "$@"
+gate "E-mail addresses" no_mail_addresses "$@"
+gate "Keyboard characters only" only_keyboard_characters "$@"
+if [ -f "$list" ]; then
+  gate "Forbidden words" no_forbidden_words "$@"
+else
+  printf '  Forbidden words: skipped, no list at %s\n' "$list"
+fi
+
+for file do
+  shift
+  case $file in
+    *.md) set -- "$@" "$file" ;;
+  esac
+done
+[ "$#" -gt 0 ] || exit 0
+
+# A table row wider than 80 characters breaks apart in an editor that wraps
+# long lines.
+tables_fit() {
+  ! awk '/^[[:space:]]*\|/ && length > 80 { printf "%s:%d: table row is %d characters, limit 80\n", FILENAME, FNR, length }' "$@" |
+    grep .
+}
+
+gate "Markdown formatting (prettier)" prettier --prose-wrap preserve --check -- "$@"
+gate "Markdown table width" tables_fit "$@"
