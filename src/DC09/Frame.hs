@@ -23,6 +23,7 @@ module DC09.Frame
   , readEnvelope
   , readFrame
   , readAddress
+  , nakAddress
   , tokenName
   ) where
 
@@ -93,6 +94,11 @@ hexText (HexNumber digits) = digits
 data Address = Address
   {sequence :: Sequence, receiverNumber :: Maybe HexNumber, prefix :: HexNumber, account :: HexNumber}
   deriving (Eq, Show)
+
+-- | The address of a negative acknowledgement: sequence 0000, @R0@, @L0@
+-- and @#0@ (FRM-04, RCV-04).
+nakAddress :: Address
+nakAddress = Address (Sequence 0) (Just (HexNumber "0")) (HexNumber "0") (HexNumber "0")
 
 -- | @[@, a letter, the data, @]@ (FRM-06).
 data ExtendedBlock = ExtendedBlock {letter :: Char, content :: ByteString}

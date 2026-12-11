@@ -1,0 +1,189 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+module DC09.ReceiverSpec (spec) where
+
+import DC09.Cipher (Key, decrypt)
+import DC09.Frame
+  ( Address (..)
+  , Decoded (..)
+  , ExtendedBlock (..)
+  , Frame (..)
+  , Kind (..)
+  , Token (..)
+  , decode
+  , encode
+  , hexText
+  , sequenceNumber
+  )
+import DC09.Generators (ValidFrame (..), hexNumber, noon, otherKey, sequenceOf, testKey, wire)
+import DC09.Hex (decodeHex, encodeHex)
+import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
+import DC09.Stream (splitFrames)
+import DC09.Timestamp (Timestamp, Window (..), toTimestamp)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
+import Data.Foldable (fold)
+import Data.Map qualified as Map
+import Data.Maybe (isNothing)
+import Data.Set qualified as Set
+import Data.Time (addUTCTime)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.QuickCheck (property, withNumTests)
+import Prelude hiding (sequence)
+
+spec :: Spec
+spec = do
+  describe "answers" $ do
+    it "RCV-01 acknowledges a plain event with its sequence, receiver number, prefix and account" $
+      answerOf plainSettings (event False)
+        `shouldBe` Just ((Ack, False), (7, Just "5", "AB", "1234"), Nothing)
+    it "RCV-01 acknowledges an encrypted event with *ACK, a pad and the receiver's time" $
+      answerOf keyed (event True)
+        `shouldBe` Just ((Ack, True), (7, Just "5", "AB", "1234"), Just (toTimestamp later))
+    it "RCV-02 gives no answer to a frame with a wrong checksum" $
+      answer
+        (receive plainSettings later random ("\n0000" <> ByteString.drop 5 (bytes Nothing (event False))))
+        `shouldSatisfy` isNothing
+    it "RCV-03 gives no answer to a frame that does not decrypt" $
+      answer
+        ( receive
+            keyed {accountKeys = Map.singleton (hexNumber "1234") [otherKey]}
+            later
+            random
+            (bytes (Just testKey) (event True))
+        )
+        `shouldSatisfy` isNothing
+    it
+      "RCV-03 gives no answer to an encrypted frame for an account without a key when the port has no key"
+      $ answer (receive plainSettings later random (bytes (Just testKey) (event True)))
+        `shouldSatisfy` isNothing
+    it "RCV-03 uses the key of the port when the account has none" $
+      answerOf plainSettings {portKeys = [testKey]} (event True)
+        `shouldSatisfy` maybe False (\(token', _, _) -> token' == (Ack, True))
+    it
+      "RCV-04 answers an encrypted frame out of the window with NAK, 0000, R0, L0, #0, no data and the receiver's time"
+      $ answerOf keyed (event True) {timestamp = Just (toTimestamp (addUTCTime (-41) later))}
+        `shouldBe` Just ((Nak, False), (0, Just "0", "0", "0"), Just (toTimestamp later))
+    it "RCV-04 takes the window from the settings" $
+      answerOf
+        keyed {window = Window {ahead = 30, behind = 40}}
+        (event True) {timestamp = Just (toTimestamp (addUTCTime 21 later))}
+        `shouldSatisfy` maybe False (\(token', _, _) -> token' == (Ack, True))
+    it "RCV-05 answers an unknown token with DUH and the frame's address" $
+      answerOf
+        plainSettings
+        (event False)
+          { token = Token (Unknown "ABC-XYZ") False
+          , dataBlock = "]"
+          , extendedBlocks = []
+          , timestamp = Nothing
+          }
+        `shouldBe` Just ((Duh, False), (7, Just "5", "AB", "1234"), Nothing)
+    it "RCV-05 answers an element the receiver does not support, such as an acknowledgement, with DUH" $
+      answerOf plainSettings (event False) {token = Token Ack False}
+        `shouldSatisfy` maybe False (\(token', _, _) -> token' == (Duh, False))
+    it "RCV-06 acknowledges a supervision message, plain and encrypted, with sequence 0000" $
+      [ answerOf keyed (supervision kind' marked)
+      | (kind', marked) <- [(Null, False), (Xnm, False), (Null, True), (Xnm, True)]
+      ]
+        `shouldSatisfy` all (maybe False (\((kind', _), (number, _, _, _), _) -> kind' == Ack && number == 0))
+    it "RCV-07 an answer never contains a key, plain or encrypted" $
+      withNumTests 300 $
+        property $ \(ValidFrame frame' key random') ->
+          let settings = keyed {portKeys = [testKey, otherKey]}
+              given = fromRight "" (encode key random' frame')
+              answered = maybe "" snd (answer (receive settings later random given))
+           in all
+                ( \secret ->
+                    not (secret `ByteString.isInfixOf` answered) && not (secret `ByteString.isInfixOf` opened answered)
+                )
+                secrets
+    it "RCV-08 answers a plain frame with a right checksum refused for another reason with DUH" $
+      fmap
+        (\(f, _) -> (kind (token f), sequenceNumber (sequence (address f)), hexText (account (address f))))
+        (answer (receive plainSettings later random (wire "\"SIA-DCS\"0007L0#1234[|starts with a bar]")))
+        `shouldBe` Just (Duh, 7, "1234")
+    it "RCV-08 gives no answer when the sequence or the account cannot be read" $
+      answer (receive plainSettings later random (wire "\"SIA-DCS\"00x7L0#1234[]"))
+        `shouldSatisfy` isNothing
+    it
+      "RCV-09 answers a plain event for an account with a key with DUH, unless plain events are allowed for it"
+      $ ( fmap (\(token', _, _) -> token') (answerOf keyed {plainAccounts = Set.empty} (event False))
+        , fmap (\(token', _, _) -> token') (answerOf keyed (event False))
+        )
+        `shouldBe` (Just (Duh, False), Just (Ack, False))
+    it "RCV-10 extended data blocks with any letter do not change the answer, and no answer is RSP" $
+      withNumTests 300 $
+        property $ \(ValidFrame frame' key random') ->
+          let settings = keyed {portKeys = [testKey]}
+              withBlocks = frame' {extendedBlocks = [ExtendedBlock letter' "x" | letter' <- "KQZ"]}
+              answerFor value =
+                fmap
+                  (\(f, _) -> (token f, address f))
+                  (answer (receive settings later random (fromRight "" (encode key random' value))))
+           in kind (token frame') == Unknown "ABC-XYZ"
+                || ( answerFor withBlocks == answerFor frame' {extendedBlocks = []}
+                       && maybe True ((/= Rsp) . kind . fst) (answerFor frame')
+                   )
+  describe "stream" $ do
+    it "RCV-11 skips bytes before a line feed and cuts frames where their length fields end them" $ do
+      let first = bytes Nothing (event False)
+          second = bytes Nothing (supervision Null False)
+      splitFrames ("noise" <> first <> second <> ByteString.take 6 first)
+        `shouldBe` ([first, second], ByteString.take 6 first)
+    it "RCV-11 waits for the rest of a frame split over two segments" $ do
+      let first = bytes Nothing (event False)
+      splitFrames (ByteString.take 12 first) `shouldBe` ([], ByteString.take 12 first)
+  where
+    later = addUTCTime 3600 noon
+    random = ByteString.replicate 16 9
+    plainSettings = defaultSettings
+    keyed =
+      defaultSettings
+        { accountKeys = Map.singleton (hexNumber "1234") [testKey]
+        , plainAccounts = Set.singleton (hexNumber "1234")
+        }
+    stamp = toTimestamp (addUTCTime (-5) later)
+    event marked =
+      Frame
+        (Token SiaDcs marked)
+        (Address (sequenceOf 7) (Just (hexNumber "5")) (hexNumber "AB") (hexNumber "1234"))
+        "#1234|NRP"
+        []
+        (Just stamp)
+    supervision kind' marked =
+      (event marked)
+        { token = Token kind' marked
+        , address = (address (event marked)) {sequence = sequenceOf 0}
+        , dataBlock = ""
+        }
+    bytes :: Maybe Key -> Frame -> ByteString
+    bytes key = fromRight "" . encode key random
+    answerOf ::
+      Settings ->
+      Frame ->
+      Maybe ((Kind, Bool), (Int, Maybe ByteString, ByteString, ByteString), Maybe Timestamp)
+    answerOf settings frame' =
+      let key = if encrypted (token frame') then Just testKey else Nothing
+       in summary <$> answer (receive settings later random (bytes key frame'))
+    summary (Frame (Token kind' marked) (Address sequence' receiver prefix' account') _ _ stamp', _) =
+      ( (kind', marked)
+      , (sequenceNumber sequence', fmap hexText receiver, hexText prefix', hexText account')
+      , stamp'
+      )
+    secrets = ["0123456789abcdef", encodeHex "0123456789abcdef", "000102030405060708090A0B0C0D0E0F"]
+    opened answered =
+      either
+        (const "")
+        (maybe "" (const (plainText answered)) . key)
+        (decode (const [testKey, otherKey]) answered)
+    plainText answered =
+      fold
+        [ text
+        | Just sealed <-
+            [ decodeHex (ByteString.drop 1 (snd (ByteString.breakSubstring "[" (ByteString.dropEnd 1 answered))))
+            ]
+        , k <- [testKey, otherKey]
+        , Just text <- [decrypt k sealed]
+        ]

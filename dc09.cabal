@@ -32,7 +32,9 @@ library
     DC09.CLI
     DC09.Frame
     DC09.Hex
+    DC09.Receiver
     DC09.Refusal
+    DC09.Stream
     DC09.Timestamp
     DC09.Windows1252
 
@@ -69,12 +71,14 @@ test-suite spec
     DC09.CLISpec
     DC09.FrameSpec
     DC09.Generators
+    DC09.ReceiverSpec
     DC09.TimestampSpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
     base,
     bytestring,
+    containers,
     dc09,
     hspec >=2.11 && <2.12,
     optparse-applicative,
