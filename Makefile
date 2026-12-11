@@ -1,6 +1,6 @@
 # The one list of checks is CONTRIBUTING.md, section Checks; `all` runs it.
 HS_FILES := $(shell find app src test -name '*.hs')
-TEST_MODULES := $(shell find test -name '*Spec.hs' -not -name Spec.hs | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
+LIBRARY_MODULES := $(shell find src -name '*.hs' | sed -e 's|^src/||' -e 's|\.hs$$||' -e 's|/|.|g')
 COMPARE_BRANCH ?= main
 # One set of compiler flags for build and test, and build folders of their
 # own for coverage and doctest: changed flags or a changed configuration
@@ -39,8 +39,12 @@ test:  ## unit and integration tests
 
 coverage:  ## tests with coverage, written to lcov.info
 	cabal test all $(COVERAGE_FLAGS) --builddir=$(COVERAGE_BUILD) --enable-coverage --test-show-details=direct
-	hpc-codecov --format=lcov --out=lcov.info --build=$(COVERAGE_BUILD) --exclude=Main --exclude=Paths_dc09 \
-	    $(addprefix --exclude=,$(TEST_MODULES)) cabal:spec
+	@# The counts of both test suites, for the modules of the library only.
+	hpc sum --union --output=$(COVERAGE_BUILD)/all.tix $(addprefix --include=,$(LIBRARY_MODULES)) \
+	    $$(find $(COVERAGE_BUILD) -path '*/tix/*' -name '*.tix')
+	hpc-codecov --format=lcov --out=lcov.info \
+	    --mix=$$(find $(COVERAGE_BUILD) -type d -path '*/build/extra-compilation-artifacts/hpc/vanilla/mix') \
+	    $(COVERAGE_BUILD)/all.tix
 
 diff:  ## at least 85 % of the changed lines covered
 	diff-cover lcov.info --compare-branch=$(COMPARE_BRANCH) --fail-under=85

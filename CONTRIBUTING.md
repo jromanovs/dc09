@@ -91,8 +91,9 @@ all` runs, in this order:
 4. the build with `-Werror`;
 5. `weeder`; `stan`, but for the inspections `.stan.toml` switches off,
    each with its reason;
-6. the unit and integration tests with coverage (`hpc-codecov` turns the
-   HPC report into `lcov.info`), and `diff-cover`;
+6. the unit and integration tests with coverage of the library modules
+   (`hpc sum` adds the counts of both suites, `hpc-codecov` turns them into
+   `lcov.info`), and `diff-cover`;
 7. `doctest`;
 8. `jscpd`;
 9. `cabal-audit`, through `scripts/audit`: an advisory fails the check
