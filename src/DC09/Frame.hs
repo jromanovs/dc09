@@ -27,6 +27,8 @@ module DC09.Frame
   , readAddress
   , nakAddress
   , tokenName
+  , wrap
+  , seal
   ) where
 
 import Control.Monad (unless, when)
@@ -353,19 +355,25 @@ encode key' random frame' = do
   counted' <- render key' random frame'
   when (ByteString.length counted' > 0xFFF) $
     Left (Refusal Field.Length 5 "more than 4095 counted characters")
-  let bytes =
-        "\n"
-          <> showHex 4 (toInteger (checksum counted'))
-          <> "0"
-          <> showHex 3 (toInteger (ByteString.length counted'))
-          <> counted'
-          <> "\r"
+  let bytes = wrap counted'
   decoded <- decode (const (maybeToList key')) bytes
   if frame decoded == frame'
     then Right bytes
     else
       Left
         (Refusal (firstDifference frame' (frame decoded)) countedStart "the value cannot be written as given")
+
+-- | Line feed, checksum, length field, the counted characters, carriage
+-- return. 'encode' writes every frame through it; @check@ also writes
+-- frames that 'encode' refuses.
+wrap :: ByteString -> ByteString
+wrap counted' =
+  "\n"
+    <> showHex 4 (toInteger (checksum counted'))
+    <> "0"
+    <> showHex 3 (toInteger (ByteString.length counted'))
+    <> counted'
+    <> "\r"
 
 render :: Maybe Key -> ByteString -> Frame -> Either Refusal ByteString
 render key' random frame' = (header <>) . ("[" <>) <$> body
@@ -392,16 +400,24 @@ render key' random frame' = (header <>) . ("[" <>) <$> body
       (Token (Unknown _) _, _) -> Right (dataBlock frame')
       (Token _ False, _) -> Right rest
       (Token _ True, Nothing) -> Left (Refusal Field.Key countedStart "an encrypted frame needs a key")
-      (Token _ True, Just keyGiven) -> seal keyGiven
-    seal keyGiven = do
-      let size = 16 - (ByteString.length rest + 1) `mod` 16
-      when (ByteString.length random < size) $
-        Left (Refusal Field.Decryption countedStart "16 random bytes are needed for the pad")
-      let pad = ByteString.map padCharacter (ByteString.take size random)
+      (Token _ True, Just keyGiven) -> seal' keyGiven
+    seal' keyGiven =
       maybe
-        (Left (Refusal Field.Decryption countedStart "the text cannot be encrypted"))
-        (Right . encodeHex)
-        (encrypt keyGiven (pad <> "|" <> rest))
+        (Left (Refusal Field.Decryption countedStart "16 random bytes are needed for the pad"))
+        Right
+        (seal keyGiven random rest)
+
+-- | The encrypted region in hexadecimal: a pad from the random bytes, @|@
+-- and the text, encrypted (ENC-02). 'Nothing' when there are fewer random
+-- bytes than the pad needs.
+seal :: Key -> ByteString -> ByteString -> Maybe ByteString
+seal key' random text = do
+  let size = 16 - (ByteString.length text + 1) `mod` 16
+  if ByteString.length random < size
+    then Nothing
+    else
+      encodeHex
+        <$> encrypt key' (ByteString.map padCharacter (ByteString.take size random) <> "|" <> text)
 
 -- | A pad character from a random byte: a letter or a digit, which is
 -- none of @|@, @[@ and @]@ (ENC-02) and no control character for a
