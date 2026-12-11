@@ -1,0 +1,89 @@
+# Contributing
+
+How code enters this repository. The reasons are in
+[decision 0009](docs/decisions/0009-test-first-and-clean-code.md).
+
+## Test first
+
+Every change follows seven steps, in this order, none skipped:
+
+1. **Red**: a failing test that describes the behaviour, named with the
+   requirement identifier (`FRM-03 refuses a length that disagrees`). It is
+   run and seen to fail with the expected message. A test that passes at
+   once is not a test: the expectation is wrong or the behaviour exists.
+2. **Develop**: the least code that makes this test pass; nothing for later.
+3. **Green**: every test of the project passes, not only the new one.
+4. **Lint**: every check of `make all` passes; no check is switched off in
+   the code or in its settings.
+5. **Document**: comments that say why, and the documents the change
+   touches: SPECIFICATION.md, nfr.md, TERMS.md, a decision record.
+6. **Clean up**: no dead code, no debugging output, no temporary files.
+7. **Refactor**: names and structure; after each change, step 3 again.
+
+These are the three laws of test-driven development in Robert C. Martin,
+"Clean Code" (2008), chapter 9, with the clean-up and the documents made
+explicit. An expectation in an existing test is changed only together with
+the requirement it comes from.
+
+Tests are fast, independent of each other and of the order they run in,
+repeatable without network or clock (time and random bytes are arguments),
+and pass or fail without reading their output (chapter 9, "F.I.R.S.T.").
+
+## One source for each fact (DRY)
+
+"Every piece of knowledge must have a single, unambiguous, authoritative
+representation within a system" (Hunt and Thomas, "The Pragmatic
+Programmer").
+
+- The layout of a frame is written once. The encoder and the decoder share
+  the field definitions; the round-trip property (FRM-02) proves they agree.
+- The answer a receiver must give is written once, in the receiver
+  function. `listen` sends it and `check` expects it; there is no second
+  table of expected answers.
+- Exit codes, refusal names and token names are each one type.
+- Duplicated code is found by `jscpd`; a block repeated twice is a
+  function.
+
+## Code rules
+
+From "Clean Code", chapters 2 to 4, 7, 8, 12 and 17, applied to Haskell:
+
+- **Names** are words of the protocol (TERMS.md): `sequence`, `account`,
+  `pad`, not `seqNo`, `acc`, `buf`. No type or role in a name.
+- **Functions are small and do one thing**, at one level of abstraction. A
+  function longer than a screen is split. Pure by default: no function in
+  the library performs input or output except in the network, keychain and
+  command-line modules (decision 0003).
+- **No side effects hidden in a name**: a function that sends is in `IO`
+  and its name says so.
+- **Errors are values**: `Either Refusal Frame`, not exceptions. "Clean
+  Code" prefers exceptions to error codes because codes are easy to
+  ignore; in Haskell the type forces the caller to handle the `Left`, which
+  gives the same guarantee.
+- **No partial functions**: `head`, `tail`, `fromJust`, `read`, `!!`,
+  `error` and `undefined` are banned in `src/` and `app/` by `.hlint.yaml`.
+- **Boundaries**: each external library (network, cipher, keychain) is
+  used from one module that exposes only what the program needs.
+- **Comments say why**, never what. Before writing a comment, look for a
+  better name.
+- **Simple design** in the order of Kent Beck's rules quoted in chapter
+  12: passes all tests, no duplication, says what it means, fewest
+  elements.
+- **Leave the code cleaner than you found it**, within the change at hand.
+
+## Checks
+
+`make all` runs, in this order: formatting (`fourmolu`, `cabal-gild`),
+`hlint`, the build with `-Werror`, `weeder`, `stan`, the tests with
+coverage, `doctest`, `jscpd`, `cabal-audit`. CI runs `make all` on Linux,
+and the build and the tests on macOS and Windows (decision 0008). A check is trusted only after it was seen to fail
+once on a deliberate fault.
+
+Complexity has no tool for Haskell under GHC 9.10; it is held by the
+function-length rule above, by `hlint` and by review.
+
+## Records
+
+Conventional commits, one change per record: `test(frame): ...`,
+`feat(frame): ...`, `refactor(frame): ...`, `docs(spec): ...`. The
+requirement identifier is in the message when there is one.
