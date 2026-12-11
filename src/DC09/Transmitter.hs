@@ -1,0 +1,154 @@
+{-# LANGUAGE LambdaCase #-}
+
+-- | The transmitter: one pure function from the settings, the state of the
+-- message in flight and an input to the new state and the actions
+-- (SPECIFICATION.md, section 7). The command line keeps the timer and the
+-- socket, and feeds answers and timeouts in.
+module DC09.Transmitter
+  ( Settings (..)
+  , defaultSettings
+  , timeoutSetting
+  , Message (..)
+  , State
+  , initialState
+  , Input (..)
+  , Action (..)
+  , Failure (..)
+  , step
+  ) where
+
+import DC09.Cipher (Key)
+import DC09.Frame
+  ( Address (..)
+  , Decoded (..)
+  , Frame (..)
+  , HexNumber
+  , Kind (..)
+  , Sequence
+  , Token (..)
+  , decode
+  , encode
+  , nextSequence
+  , supervisionSequence
+  )
+import DC09.Refusal (Refusal)
+import DC09.Timestamp (timestampTime, toTimestamp)
+import Data.ByteString (ByteString)
+import Data.Map (Map)
+import Data.Map qualified as Map
+import Data.Maybe (maybeToList)
+import Data.Time (NominalDiffTime, UTCTime)
+import Prelude hiding (sequence)
+
+-- | How long to wait for an answer, and how many attempts a message has
+-- (TX-02).
+data Settings = Settings {timeout :: NominalDiffTime, attempts :: Int}
+  deriving (Eq, Show)
+
+-- | 20 seconds and 3 attempts (5.6.1.1).
+defaultSettings :: Settings
+defaultSettings = Settings {timeout = 20, attempts = 3}
+
+-- | A timeout a user gives: 5 to 60 seconds.
+timeoutSetting :: Int -> Maybe NominalDiffTime
+timeoutSetting seconds
+  | seconds >= 5 && seconds <= 60 = Just (fromIntegral seconds)
+  | otherwise = Nothing
+
+-- | What to send. The transmitter sets the sequence of the template, and
+-- the timestamp when the token is encrypted.
+data Message = Message {template :: Frame, sealing :: Maybe Key}
+
+data State = State {lastSequences :: Map HexNumber Sequence, flight :: Maybe Flight}
+
+data Flight = Flight {message :: Message, sent :: Frame, written :: ByteString, attempt :: Int}
+
+initialState :: State
+initialState = State Map.empty Nothing
+
+data Input = NewMessage Message | Answer ByteString | Timeout
+
+data Action
+  = -- | Send these bytes and start the timer.
+    Transmit ByteString
+  | -- | The message was acknowledged by this answer.
+    Succeeded Decoded
+  | Failed Failure
+
+data Failure
+  = -- | No answer after the last attempt.
+    NoAnswer
+  | -- | A @DUH@ to this frame (TX-04).
+    Unable Frame
+  | -- | A @NAK@ after the last attempt.
+    Negative
+  | -- | The message cannot be written as a frame.
+    Unwritable Refusal
+  | -- | A message is already in flight.
+    Busy
+  deriving (Show)
+
+-- | The next state and the actions for one input. The clock reading and
+-- the random bytes are used when a frame is built.
+step :: Settings -> UTCTime -> ByteString -> State -> Input -> (State, [Action])
+step settings clock random state = \case
+  NewMessage message'
+    | Just _ <- flight state -> (state, [Failed Busy])
+    | otherwise -> send state message' (numberFor message') clock 1
+  Timeout -> case flight state of
+    Just current
+      | attempt current < attempts settings ->
+          (state {flight = Just current {attempt = attempt current + 1}}, [Transmit (written current)])
+      | otherwise -> (state {flight = Nothing}, [Failed NoAnswer])
+    Nothing -> (state, [])
+  Answer bytes -> case flight state of
+    Just current ->
+      either
+        (const (state, []))
+        (respond current)
+        (decode (const (maybeToList (sealing (message current)))) bytes)
+    Nothing -> (state, [])
+  where
+    numberFor message'
+      | supervision (template message') = supervisionSequence
+      | otherwise =
+          nextSequence (Map.lookup (account (address (template message'))) (lastSequences state))
+    respond current decoded =
+      let answer = frame decoded
+          done = state {flight = Nothing}
+          matches = address answer == address (sent current)
+       in case kind (token answer) of
+            Nak
+              | attempt current < attempts settings ->
+                  send
+                    done
+                    (message current)
+                    (sequence (address (sent current)))
+                    (maybe clock timestampTime (timestamp answer))
+                    (attempt current + 1)
+              | otherwise -> (done, [Failed Negative])
+            Ack | matches -> (done, [Succeeded decoded])
+            Rsp | matches && supervision (sent current) -> (done, [Succeeded decoded])
+            Duh | matches -> (done, [Failed (Unable (sent current))])
+            _ -> (state, [])
+    send base message' number time attempt' =
+      let frame' = stamped time ((template message') {address = (address (template message')) {sequence = number}})
+       in case encode (sealing message') random frame' of
+            Left refusal -> (base {flight = Nothing}, [Failed (Unwritable refusal)])
+            Right bytes ->
+              ( base
+                  { flight = Just (Flight message' frame' bytes attempt')
+                  , lastSequences = remember frame' (lastSequences base)
+                  }
+              , [Transmit bytes]
+              )
+    stamped time frame'
+      | encrypted (token frame') = frame' {timestamp = Just (toTimestamp time)}
+      | otherwise = frame'
+    remember frame' known
+      | supervision frame' = known
+      | otherwise = Map.insert (account (address frame')) (sequence (address frame')) known
+
+-- | @NULL@ and @XNM@ carry the sequence 0000 (TX-01).
+supervision :: Frame -> Bool
+supervision frame' = kind (token frame') `elem` [Null, Xnm]

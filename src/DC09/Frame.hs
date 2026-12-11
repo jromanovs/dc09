@@ -13,6 +13,8 @@ module DC09.Frame
   , Sequence
   , makeSequence
   , sequenceNumber
+  , nextSequence
+  , supervisionSequence
   , HexNumber
   , makeHexNumber
   , hexText
@@ -76,6 +78,16 @@ makeSequence number
 sequenceNumber :: Sequence -> Int
 sequenceNumber (Sequence number) = number
 
+-- | The sequence of the next event: 0001 first, 0001 again after 9999
+-- (TX-01).
+nextSequence :: Maybe Sequence -> Sequence
+nextSequence = maybe (Sequence 1) (\(Sequence number) -> Sequence (if number >= 9999 then 1 else number + 1))
+
+-- | 0000, the sequence of supervision messages and negative
+-- acknowledgements (FRM-04).
+supervisionSequence :: Sequence
+supervisionSequence = Sequence 0
+
 -- | The hexadecimal digits of a receiver number, a prefix or an account,
 -- kept in upper case (FRM-08) and with their leading zeros.
 newtype HexNumber = HexNumber ByteString
@@ -98,7 +110,7 @@ data Address = Address
 -- | The address of a negative acknowledgement: sequence 0000, @R0@, @L0@
 -- and @#0@ (FRM-04, RCV-04).
 nakAddress :: Address
-nakAddress = Address (Sequence 0) (Just (HexNumber "0")) (HexNumber "0") (HexNumber "0")
+nakAddress = Address supervisionSequence (Just (HexNumber "0")) (HexNumber "0") (HexNumber "0")
 
 -- | @[@, a letter, the data, @]@ (FRM-06).
 data ExtendedBlock = ExtendedBlock {letter :: Char, content :: ByteString}

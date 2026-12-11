@@ -36,6 +36,7 @@ library
     DC09.Refusal
     DC09.Stream
     DC09.Timestamp
+    DC09.Transmitter
     DC09.Windows1252
 
   other-modules: Paths_dc09
@@ -73,6 +74,7 @@ test-suite spec
     DC09.Generators
     DC09.ReceiverSpec
     DC09.TimestampSpec
+    DC09.TransmitterSpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
