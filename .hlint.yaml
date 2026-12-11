@@ -1,0 +1,35 @@
+# Every hint is a failure: `hlint .` exits with 1 on any of them.
+- group: {name: default, enabled: true}
+- group: {name: generalise, enabled: true}
+
+- functions:
+    # Partial functions are banned everywhere (CONTRIBUTING.md, Code rules).
+    - {name: head, within: [], message: "Use pattern matching or listToMaybe"}
+    - {name: tail, within: [], message: "Use pattern matching or drop 1"}
+    - {name: init, within: []}
+    - {name: last, within: []}
+    - {name: fromJust, within: [], message: "Use maybe or case"}
+    - {name: read, within: [], message: "Use readMaybe"}
+    - {name: (!!), within: [], message: "Use pattern matching or a Map"}
+    - {name: error, within: [], message: "Return Either"}
+    - {name: undefined, within: []}
+    - {name: unsafePerformIO, within: []}
+    # Input and output stay in the modules of decision 0003 (nfr.md, Maintainability).
+    - {name: putStr, within: [DC09.CLI]}
+    - {name: putStrLn, within: [DC09.CLI]}
+    - {name: print, within: [DC09.CLI]}
+    - {name: getLine, within: [DC09.CLI]}
+    - {name: getContents, within: [DC09.CLI]}
+    - {name: interact, within: [DC09.CLI]}
+    - {name: readFile, within: [DC09.CLI]}
+    - {name: writeFile, within: [DC09.CLI]}
+    - {name: appendFile, within: [DC09.CLI]}
+    - {name: getCurrentTime, within: [DC09.CLI]}
+    - {name: getRandomBytes, within: [DC09.CLI]}
+
+- modules:
+    - {name: [Network.Socket, Network.Socket.ByteString], within: [DC09.Network]}
+    - {name: [System.Process.Typed], within: [DC09.Keychain]}
+    - {name: [System.Environment], within: [DC09.CLI, DC09.Keychain]}
+    - {name: [Crypto.Random], within: [DC09.CLI]}
+    - {name: [System.IO.Unsafe], within: []}
