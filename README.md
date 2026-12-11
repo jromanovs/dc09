@@ -31,6 +31,41 @@ timestamp, and the decisions of a receiver and of a transmitter. Sockets,
 the keychain, the clock, the random source and the terminal are reached
 from three modules only (decision 0003).
 
+## Use
+
+```sh
+dc09 key set panel             # security prompts for the key
+dc09 listen 5000 --account-key 1234=panel --allow-plain 1234
+dc09 send 127.0.0.1:5000 --account 1234 --key panel
+dc09 check 127.0.0.1:5000 --account 1234 --key panel --protocol udp
+dc09 probe 127.0.0.1:5000 --account 1234 --timeout 5
+dc09 decode --file frame.txt --key panel --events names.txt
+dc09 decode --hex 0A3334...
+```
+
+- A key is never given on the command line: `--key NAME` names it. On
+  macOS it is read from the keychain (service `dc09`), then from the
+  environment variable `DC09_KEY_<NAME>`; elsewhere from the variable. A
+  key is 32, 48 or 64 hexadecimal digits, or `text:` followed by 16, 24 or
+  32 characters.
+- `check` needs one key for each length it is to check; the cases that need
+  a missing length are reported as "not run".
+- `--events` names a file of event codes and names, one a line:
+  `FA Fire alarm`.
+- Every command prints text, or one JSON object a line with
+  `--format json`.
+- `dc09 --bash-completion-script dc09` prints a completion script; also
+  `--zsh-completion-script` and `--fish-completion-script`.
+
+Exit codes:
+
+- `0`: success; for `check`, every judged case passed;
+- `1`: an internal fault of the program;
+- `2`: wrong arguments, or a port that cannot be opened;
+- `3`: a refused frame, a `NAK`, a `DUH`, or a failed case;
+- `4`: no answer or no connection;
+- `5`: a key is needed and none is found.
+
 ## For whom
 
 - An integrator connecting a new panel to a receiver.

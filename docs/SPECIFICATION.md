@@ -155,8 +155,9 @@ answer, or no answer, with the decoded frame or the refusal for printing.
   change the answer (5.5.1.8). The receiver sends no `RSP` and no key
   exchange block.
 - **RCV-11** Over TCP, frames are read from the stream: bytes before a
-  line feed are skipped, and a frame ends at the carriage return where its
-  length field puts it. The connection stays open for further frames and
+  line feed are skipped, a line feed followed by another one is skipped
+  (a frame ended by carriage return and line feed leaves one, CHK-14), and
+  a frame ends at the carriage return where its length field puts it. The connection stays open for further frames and
   is closed after 60 seconds without data, a setting. Over UDP each
   datagram is one frame (5.3).
 
@@ -206,7 +207,10 @@ send a frame, report success, report failure.
 - **CLI-01** `dc09 decode` reads one frame from an argument, a file or
   standard input, as raw bytes or as hexadecimal text, and shows every
   field, the checksum received and the one computed, and the data of the
-  event. With a key it decrypts the frame first.
+  event. With a key it decrypts the frame first. A line feed after the
+  carriage return, as a text file ends, is dropped. A frame given as an
+  argument, and data given to `send`, are text in Windows-1252; a
+  character it does not have is a wrong argument.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
   message from options (protocol, token, account, prefix, receiver number,
   data, key, timeout, attempts), sends it as a transmitter (TX-01 to
@@ -223,7 +227,8 @@ send a frame, report success, report failure.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
   one attempt, waits 10 seconds unless set, and prints one line: `OK` or
   `FAIL`, the answer, and the time to it in milliseconds.
-- **CLI-06** Every command prints text, or JSON with `--format json`.
+- **CLI-06** Every command prints text, or JSON with `--format json`: one
+  JSON object a line.
 - **CLI-07** Exit codes:
   - `0`: success; for `check`, every judged case passed and the receiver
     answered after every case;
@@ -245,7 +250,8 @@ send a frame, report success, report failure.
 ## 10. Cases of `check`
 
 Each case sends frames and compares the answer with the answer the
-receiver function (section 6) gives for the same frame: the token, the
+receiver function (section 6) gives for the same frame, over TCP for the
+frame the stream gives (RCV-11): the token, the
 sequence, the receiver number, the prefix and the account; for an
 encrypted answer also that it decrypts with the key and has a timestamp.
 The pad and the time are not compared. No answer means: over UDP, no
