@@ -1,0 +1,59 @@
+# The one list of checks is CONTRIBUTING.md, section Checks; `all` runs it.
+HS_FILES := $(shell find app src test -name '*.hs')
+TEST_MODULES := $(shell find test -name '*Spec.hs' | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
+COMPARE_BRANCH ?= main
+
+.PHONY: all text format-check lint build dead static test coverage diff doctest duplication audit format clean help
+
+all: text format-check lint build dead static coverage diff doctest duplication audit  ## every check, cheap ones first
+
+text:  ## whitespace, mail addresses, forbidden words, Markdown
+	scripts/check-text $$(git ls-files)
+
+format-check:  ## fail if a file is not formatted
+	fourmolu --mode check $(HS_FILES)
+	cabal-gild --mode=check dc09.cabal
+
+lint:  ## hlint, every hint a failure
+	hlint .
+
+build:  ## compile every component with warnings as errors
+	cabal build all --ghc-options=-Werror
+
+dead:  ## code nobody calls; reads the .hie files of build
+	weeder --config weeder.toml --hie-directory .hie --require-hs-files
+
+static:  ## stan observations; reads the .hie files of build
+	stan --hiedir=.hie --cabal-file-path=dc09.cabal --short
+
+test:  ## unit and integration tests
+	cabal test all --test-show-details=direct
+
+coverage:  ## tests with coverage, written to lcov.info
+	cabal test all --enable-coverage --test-show-details=direct
+	hpc-codecov --format=lcov --out=lcov.info --exclude=Main --exclude=Paths_dc09 \
+	    $(addprefix --exclude=,$(TEST_MODULES)) cabal:spec
+
+diff:  ## at least 85 % of the changed lines covered
+	diff-cover lcov.info --compare-branch=$(COMPARE_BRANCH) --fail-under=85
+
+doctest:  ## examples in haddock comments
+	cabal repl lib:dc09 --with-compiler=$$(command -v doctest) \
+	    --repl-options=-Wno-missing-export-lists
+
+duplication:  ## at most 3 % duplicated lines in blocks of 50 tokens
+	jscpd --min-tokens 50 --threshold 3 --gitignore --reporters console src app test
+
+audit:  ## dependencies against the Haskell security advisories
+	cabal-audit --fail-on-warning
+
+format:  ## rewrite files in place
+	fourmolu -i $(HS_FILES)
+	cabal-gild dc09.cabal
+
+clean:  ## remove build output and reports
+	cabal clean
+	rm -rf .hie lcov.info *.tix
+
+help:  ## this list
+	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
