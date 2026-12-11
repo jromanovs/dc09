@@ -6,27 +6,30 @@ panels use to report events to monitoring centres over TCP and UDP.
 ## Why
 
 A panel sends an event and waits for an answer. A receiver that answers the
-wrong way, or not at all, does not show an error: the panel retries, gives up
-or keeps a wrong clock, and the alarm arrives late or never. Receivers differ
-exactly where the protocol sets error rules: a damaged checksum, an unknown
-token, a stale timestamp, a wrong key. Open-source projects simulate panels
-or receivers; none judges a receiver's answers against these rules.
+wrong way, or not at all, does not show an error: the panel retries, gives
+up or keeps a wrong clock, and the alarm arrives late or never. Receivers
+differ exactly where the protocol sets error rules: a damaged checksum, an
+unknown token, a stale timestamp, a wrong key. The open-source DC-09
+projects found by a search of GitHub code in December 2026 simulate panels
+or receivers; none of them judges a receiver's answers against these rules.
 
 ## What it does
 
 - `dc09 decode` explains a captured frame field by field and decrypts it
   with a key.
-- `dc09 send` acts as a panel: builds an event or a supervision message,
-  sends it and explains the answer.
+- `dc09 send` acts as a transmitter: builds an event or a supervision
+  message, sends it and explains the answer.
 - `dc09 listen` acts as a receiver and prints every frame and its answer.
 - `dc09 check` runs a list of cases against a receiver and gives a verdict
-  per case with the section of the standard it follows.
+  per case with the sections of the standard it follows.
 - `dc09 probe` sends one supervision message and exits with a code a
   monitoring system can read.
+- `dc09 key set` stores a key in the macOS keychain.
 
 The library holds the protocol as pure functions: frame, checksum, cipher,
-timestamp, and the decisions of a receiver and of a transmitter. The tool is
-a thin layer of input and output around it.
+timestamp, and the decisions of a receiver and of a transmitter. Sockets,
+the keychain, the clock, the random source and the terminal are reached
+from three modules only (decision 0003).
 
 ## For whom
 
@@ -37,13 +40,14 @@ a thin layer of input and output around it.
 ## Out of scope
 
 - Serial formats and dial-up reporting.
+- Remote commands (annex I of the standard) and key exchange.
 - Storing events, forwarding them to automation software, a graphical
   interface.
 - Certification: a `check` report is engineering evidence, not a
   certificate.
 - The text of the standard. The standard is sold by the Security Industry
-  Association; this repository refers to its sections by number and holds no
-  text, tables or examples from it.
+  Association; this repository refers to its sections by number and holds
+  no text, tables or examples from it.
 
 ## Documents
 
@@ -53,4 +57,5 @@ a thin layer of input and output around it.
 - [Terms](docs/TERMS.md): one word for one thing.
 - [Decisions](docs/decisions/): why the language, the libraries and the
   structure are what they are.
-- [Contributing](CONTRIBUTING.md): test-first development and the code rules.
+- [Contributing](CONTRIBUTING.md): test-first development, the code rules
+  and the list of checks.
