@@ -7,3 +7,4 @@ lcov.info
 *.o
 .ghc.environment.*
 dist-coverage/
+dist-doctest/

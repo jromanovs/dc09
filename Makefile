@@ -2,12 +2,14 @@
 HS_FILES := $(shell find app src test -name '*.hs')
 TEST_MODULES := $(shell find test -name '*Spec.hs' -not -name Spec.hs | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
 COMPARE_BRANCH ?= main
-# One set of compiler flags for build and test, and a build folder of its own
-# for coverage: changed flags rebuild every module. The coverage build also
-# writes its .hie files apart, or weeder and stan would read them.
+# One set of compiler flags for build and test, and build folders of their
+# own for coverage and doctest: changed flags or a changed configuration
+# rebuild every module. The coverage build also writes its .hie files apart,
+# or weeder and stan would read them.
 GHC_FLAGS := --ghc-options=-Werror
 COVERAGE_BUILD := dist-coverage
 COVERAGE_FLAGS := $(GHC_FLAGS) --ghc-options=-hiedir=$(COVERAGE_BUILD)/hie
+DOCTEST_BUILD := dist-doctest
 
 .PHONY: all text format-check lint build dead static test coverage diff doctest duplication audit format clean help
 
@@ -44,7 +46,7 @@ diff:  ## at least 85 % of the changed lines covered
 	diff-cover lcov.info --compare-branch=$(COMPARE_BRANCH) --fail-under=85
 
 doctest:  ## examples in haddock comments
-	cabal repl lib:dc09 --with-compiler=$$(command -v doctest) \
+	cabal repl lib:dc09 --builddir=$(DOCTEST_BUILD) --with-compiler=$$(command -v doctest) \
 	    --repl-options=-Wno-missing-export-lists
 
 duplication:  ## at most 3 % duplicated lines in blocks of 50 tokens
@@ -59,7 +61,7 @@ format:  ## rewrite files in place
 
 clean:  ## remove build output and reports
 	cabal clean
-	rm -rf $(COVERAGE_BUILD) .hie lcov.info *.tix
+	rm -rf $(COVERAGE_BUILD) $(DOCTEST_BUILD) .hie lcov.info *.tix
 
 help:  ## this list
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
