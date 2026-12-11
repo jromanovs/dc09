@@ -1,24 +1,26 @@
 # dc09 - Specification
 
-Section numbers in parentheses, such as (7.2.6), refer to SIA DC-09-2021.
-Requirements are written in the words of this project; the standard's own
-text is not reproduced. A test carries the identifier of the requirement it
-checks in its description, so `grep FRM-03` finds both.
+Numbers in parentheses, such as (5.5.1.5), are sections of SIA DC-09-2021;
+a letter names an annex, such as (C.2.3.5). Requirements are written in the
+words of this project; the standard's own text is not reproduced. A test
+carries the identifier of the requirement it checks in its description, so
+`grep FRM-03` finds both.
 
 ## 1. Subject
 
-An alarm panel or communicator, the **transmitter**, reports events to a
+An alarm panel or communicator, the **transmitter**, reports to a
 **receiver** in a monitoring centre. Each report is one **frame**; the
-receiver answers each frame with an acknowledgement, a refusal or nothing.
-The tool plays either side, explains frames, and judges a receiver's answers.
+receiver answers each frame with an acknowledgement, a negative
+acknowledgement, an unable acknowledgement, or no answer. The tool plays
+either side, explains frames, and judges a receiver's answers.
 
 ## 2. Frame
 
 - **FRM-01** The decoder turns a frame into a value with every field: line
   feed, checksum, length, token, sequence, receiver number if present,
   prefix, account, data block, extended data blocks in their order,
-  timestamp if present, carriage return (7.2). A frame it cannot read gives
-  a refusal that names the first field found wrong and its position.
+  timestamp if present, carriage return (5.5.1). A frame it cannot read
+  gives a refusal that names the first field found wrong and its position.
   Check: a frame with a letter in the sequence is refused with "sequence"
   and the position of the letter.
 - **FRM-02** The encoder builds the bytes of a frame from a value. Every
@@ -26,116 +28,164 @@ The tool plays either side, explains frames, and judges a receiver's answers.
   QuickCheck property over generated frames, plain and encrypted.
 - **FRM-03** The length field is the character `0` and three hexadecimal
   digits; it counts the characters from the opening quote of the token to
-  the last character before the carriage return (7.2.3, 7.2.4). A frame
-  whose length field disagrees with its content is refused with "length".
-- **FRM-04** Field ranges (7.2.6, 7.2.7, 9.4, 10.2): sequence of four
-  digits, `0000` only in supervision messages and in a negative
-  acknowledgement; receiver number `R` and one to six hexadecimal digits;
-  prefix `L` and one to six hexadecimal digits; account `#` and three to
-  sixteen hexadecimal digits. A value outside these is refused with the
-  name of the field.
-- **FRM-05** Any sequence of up to 65,536 bytes given to the decoder gives
-  a value or a refusal. The decoder raises no exception and does not stop
-  the program on any input. Check: a QuickCheck property over arbitrary
-  bytes, and over valid frames with one byte changed.
-- **FRM-06** An extended data block is `[`, an identifier from `A` to `Z`,
-  the data and `]` (8.1). Blocks are kept in order, unknown identifiers
-  included. Data may hold Windows-1252 characters except `[`, `]` and `|`
-  (8.2, 8.5); a forbidden character is a refusal.
+  the last character before the carriage return (5.5.1.2, 5.5.1.3). A
+  frame whose length field disagrees with its content is refused with
+  "length".
+- **FRM-04** Field ranges (5.5.1.5, 5.5.1.6, 5.5.2.1, 5.5.3.2):
+  - sequence: four digits; `0000` in supervision messages, in the answers
+    to them and in a negative acknowledgement;
+  - receiver number: `R` and one to six hexadecimal digits, left out when
+    not used; `R0` only in a negative acknowledgement;
+  - prefix: `L` and one to six hexadecimal digits, `L0` when not used;
+  - account: `#` and three to sixteen hexadecimal digits; `#0` only in a
+    negative acknowledgement.
+
+  A value outside these is refused with the name of the field.
+
+- **FRM-05** Any input of up to 65,536 bytes gives a value or a refusal.
+  The decoder raises no exception, does not stop the program, and
+  finishes in time proportional to the length of the input. Check:
+  QuickCheck properties over generated inputs of up to 65,536 bytes and
+  over 10,000 valid frames with one byte changed, each case limited to 1
+  second.
+- **FRM-06** An extended data block is `[`, an upper-case letter from `A`
+  to `Z`, the data and `]` (5.5.1.8). Blocks are kept in order, unknown
+  letters included. Data may hold Windows-1252 characters (annex E) except
+  `[`, `]` and `|`. A forbidden character, a byte Windows-1252 leaves
+  unassigned (`0x81`, `0x8D`, `0x8F`, `0x90`, `0x9D`) or a control
+  character below `0x20` is refused.
 - **FRM-07** The tokens read are `SIA-DCS`, `ADM-CID`, `NULL`, `XNM`,
   `ACK`, `NAK`, `DUH`, `RSP`, each also with the encryption mark `*` where
-  the standard allows it (6.2, 7.2.5). Any other token is decoded as an
-  unknown token, not refused, so that a receiver can answer it (11.2.3).
+  the standard allows it (5.4.2, 5.5.1.4). Any other token is decoded as an
+  unknown token, not refused, so that a receiver can answer it (5.6.2.3).
+- **FRM-08** Hexadecimal digits are read in either case in every field
+  and in the encrypted region (5.4.7, revision notes of 2021); the encoder
+  writes upper case.
+- **FRM-09** The data block of a plain frame does not start with `|`
+  (5.4.4.2, 5.5.1.7); one that does is refused.
+- **FRM-10** A wrong checksum is not a refusal: the decoded value carries
+  the checksum received and the one computed, so that `decode` shows both
+  and the receiver applies RCV-02.
 
 ## 3. Checksum
 
 - **CRC-01** The checksum is CRC-16 as defined in DC-07: reflected
   polynomial `0xA001`, initial value zero, known as CRC-16/ARC. It covers
-  the same characters as the length (7.2.3) and is written as four
+  the same characters as the length (5.5.1.2) and is written as four
   hexadecimal digits. Check: the checksum of the ASCII text `123456789` is
   `BB3D`, the check value of the CRC-16/ARC catalogue entry.
-- **CRC-02** Of an encrypted frame the checksum covers the encrypted,
-  hexadecimal form (7.2.3).
+- **CRC-02** For an encrypted frame, the checksum covers the encrypted,
+  hexadecimal form (5.5.1.2).
 
 ## 4. Encryption
 
-- **ENC-01** Encryption is AES in CBC mode with an initialisation vector of
-  zeros and a key of 16, 24 or 32 bytes (6.1, 6.5, 6.6). The encrypted
-  region starts after the first `[` and ends before the carriage return;
-  it is written as two hexadecimal characters per byte (6.3, 6.7). Check:
-  the CBC example vectors of NIST SP 800-38A, appendix F.2.
-- **ENC-02** The pad stands between `[` and the first `|`. It brings the
-  encrypted region to a multiple of 16 bytes, is 16 bytes long when the
-  region is already a multiple, contains no `|`, `[` or `]`, and differs
-  from one frame to the next (6.4). Check: a property that every pad the
-  encoder makes meets these conditions.
-- **ENC-03** A frame that does not decrypt (wrong key, length not a
-  multiple of 16, no `|` after the pad, characters that are not
-  hexadecimal) gives the refusal "decryption" and none of the decrypted
-  bytes.
-- **ENC-04** An encrypted frame without a timestamp is refused with
-  "timestamp missing" (7.2.9, 9.4.2, 9.4.4).
-- **ENC-05** A key is given as 32, 48 or 64 hexadecimal digits. A key of
+- **ENC-01** Encryption is AES in CBC mode with an initialisation vector
+  of zeros and a key of 16, 24 or 32 bytes (5.4.1, 5.4.5, 5.4.6). The
+  encrypted region starts after the first `[` and ends before the carriage
+  return (5.4.3); it is written as two hexadecimal characters per byte
+  (5.4.7). Check: the CBC function, given the initialisation vector of NIST
+  SP 800-38A appendix F.2, reproduces the cipher text of F.2.1, F.2.3 and
+  F.2.5; with a vector of zeros, its first block equals the cipher text of
+  the ECB examples F.1.1, F.1.3 and F.1.5.
+- **ENC-02** The pad stands after the first `[` and ends with `|`. It
+  brings the encrypted region to a multiple of 16 bytes, is 16 bytes long
+  when the region is already a multiple, contains no `|`, `[` or `]`, and
+  comes from a cryptographic random source (5.4.4). The standard requires
+  the `|` in every encrypted message (5.4.4.2) but shows the encrypted
+  supervision message and acknowledgement without it (5.5.2.1, 5.5.3.1):
+  the encoder always writes the `|`, the decoder accepts both forms.
+  Check: a property that every pad meets these conditions, and a test that
+  two frames built from the same value differ.
+- **ENC-03** A frame that does not decrypt gives the refusal "decryption"
+  with the reason, and none of the decrypted bytes (5.6.2.4). A wrong key
+  gives text that may by chance contain a `|`, so every fault found inside
+  the decrypted region counts as "decryption": a length not a multiple of
+  16, characters that are not hexadecimal, no `|` or `]` after the pad, a
+  data block, an extended data block or a timestamp that cannot be read,
+  and a missing timestamp (5.5.1.9).
+- **ENC-04** A key is given as 32, 48 or 64 hexadecimal digits. A key of
   16, 24 or 32 characters given with the prefix `text:` is used as those
-  bytes, for panels configured with a text key; the standard discourages
-  such keys (6.5.4). Any other form is refused, and the message names the
-  accepted forms without repeating the value.
+  bytes, for transmitters configured with a text key; the standard
+  discourages such keys (5.4.5.3). Any other form is refused, and the
+  message names the accepted forms without repeating the value.
 
 ## 5. Timestamp
 
-- **TIM-01** A timestamp is `_HH:MM:SS,MM-DD-YYYY` in UTC (7.2.9). A date
+- **TIM-01** A timestamp is `_HH:MM:SS,MM-DD-YYYY` in UTC (5.5.1.9). A date
   or time that does not exist is refused with "timestamp".
-- **TIM-02** An encrypted frame is on time when its timestamp is no more
-  than 20 seconds ahead of the receiver's clock and no more than 40
-  seconds behind it (7.2.9). Both limits are settings.
+- **TIM-02** An encrypted frame is on time when its timestamp is at most
+  20 seconds ahead of the receiver's clock and at most 40 seconds behind
+  it (5.5.1.9). Both limits are settings with these defaults. The timestamp
+  of a plain frame is read and not compared with the clock.
 
 ## 6. Receiver
 
-The receiver is one pure function: settings (keys by account, time
-window), the clock reading and the bytes of a frame give the answer or no
-answer. `listen` and the verdicts of `check` use the same function.
+The receiver is one pure function. Its inputs are the settings (a key for
+the port, keys by account that replace it (5.4.5.1), the window of TIM-02,
+the accounts allowed plain events), the clock reading, random bytes for the
+pad of an encrypted answer, and the bytes of a frame. Its output is the
+answer, or no answer, with the decoded frame or the refusal for printing.
+`listen` and the verdicts of `check` use the same function.
 
 - **RCV-01** A frame that is read and on time is acknowledged: `ACK` with
   the sequence, receiver number, prefix and account of the frame; for an
-  encrypted frame `*ACK` with a pad and the receiver's timestamp (10.1).
-- **RCV-02** A frame with a wrong checksum gets no answer (11.2.2).
-- **RCV-03** A frame that does not decrypt gets no answer (11.2.4).
+  encrypted frame `*ACK` with a pad and the receiver's timestamp (5.5.3.1).
+- **RCV-02** A frame with a wrong checksum gets no answer (5.6.2.2).
+- **RCV-03** A frame that does not decrypt (ENC-03), and an encrypted
+  frame for an account without a key when the port has no key, get no
+  answer (5.6.2.4).
 - **RCV-04** An encrypted frame that is not on time gets `NAK` with
   sequence `0000`, `R0`, `L0`, `#0`, an empty data block and the
-  receiver's time; a `NAK` is never encrypted (10.2, 11.2.1).
+  receiver's time; a `NAK` is never encrypted (5.5.3.2, 5.6.2.1).
 - **RCV-05** A frame with an unknown token or an element the receiver
   does not support gets `DUH` with the frame's sequence, receiver number,
-  prefix and account; a `DUH` is never encrypted (10.3, 11.2.3).
+  prefix and account; a `DUH` is never encrypted (5.5.3.3, 5.6.2.3).
 - **RCV-06** A supervision message, `NULL` or `XNM`, plain or encrypted,
-  is acknowledged as in RCV-01 (9.4).
+  is acknowledged as in RCV-01, with sequence `0000` (5.5.2.1).
 - **RCV-07** An answer never contains a key, plain or encrypted, in any
   data block.
-- **RCV-08** A frame with a right checksum that the decoder refuses for
-  another reason (FRM-03, FRM-04, FRM-06, ENC-04, TIM-01) gets `DUH` when
-  its sequence and account can be read, and no answer otherwise. The
-  standard does not settle this case; the rule follows 11.2.3.
+- **RCV-08** A plain frame with a right checksum that the decoder refuses
+  for another reason (FRM-03, FRM-04, FRM-06, FRM-09, TIM-01) gets `DUH`
+  when its sequence and account can be read, and no answer otherwise. The
+  standard does not settle this case; the rule follows 5.6.2.3.
 - **RCV-09** A plain event for an account that has a key gets `DUH`,
-  unless a setting allows plain events for that account. The standard does
-  not settle this case.
+  unless the settings allow plain events for that account. The standard
+  does not settle this case.
+- **RCV-10** Extended data blocks with any letter are read and do not
+  change the answer (5.5.1.8). The receiver sends no `RSP` and no key
+  exchange block.
+- **RCV-11** Over TCP, frames are read from the stream: bytes before a
+  line feed are skipped, and a frame ends at the carriage return where its
+  length field puts it. The connection stays open for further frames and
+  is closed after 60 seconds without data, a setting. Over UDP each
+  datagram is one frame (5.3).
 
 ## 7. Transmitter
 
-The transmitter is one pure function: settings, the state of the message
-in flight, and an event (a reply, a timeout, a new message) give the next
-action: send, resend, report success or report failure.
+The transmitter is one pure function. Its inputs are the settings (the
+timeout and the number of attempts of TX-02), the state of the message in
+flight, an input (a new message, an answer, a timeout), the clock reading
+and random bytes for the pad. Its output is the new state and the actions:
+send a frame, report success, report failure.
 
-- **TX-01** The sequence runs from `0001` to `9999` and then to `0001`
-  again, never `0000`; it grows with each new message and stays the same
-  on a resend (7.2.6).
-- **TX-02** Without an answer within the timeout, 20 seconds unless set
-  between 5 and 60, the frame is sent again, up to 3 attempts in all
-  (11.1.1).
+- **TX-01** The sequence of events is kept per account; it runs from
+  `0001` to `9999` and then to `0001` again, grows with each new event and
+  stays the same on every further attempt (5.5.1.5). Supervision messages
+  carry `0000` (5.5.2.1).
+- **TX-02** Without an answer within the timeout, the frame is sent again.
+  The timeout is 20 seconds unless set between 5 and 60; the number of
+  attempts is 3 unless set (5.6.1.1). One counter holds all attempts of a
+  message, whatever caused them.
 - **TX-03** On `NAK` the transmitter takes the time from it, builds the
   frame again with that time and a new pad, and sends it at once with the
-  same sequence, up to 3 attempts (7.2.9, 11.1.2).
+  same sequence; this is a further attempt under TX-02 (5.5.1.9, 5.6.1.2).
 - **TX-04** On `DUH` the message is reported as failed, with the frame
-  that was refused (11.1.3).
-- **TX-05** Over UDP the frame is sent from the port that waits for the
+  that was refused (5.6.1.3).
+- **TX-05** An answer other than `NAK` counts only when its sequence,
+  receiver number, prefix and account match the frame sent (5.5.1.5);
+  others are ignored. An `RSP` to a supervision message counts as an
+  acknowledgement (annex I).
+- **TX-06** Over UDP the frame is sent from the port that waits for the
   answer (4.1.1); over TCP the connection is opened, the frame sent and the
   answer read (5.3).
 
@@ -155,72 +205,103 @@ action: send, resend, report success or report failure.
 
 - **CLI-01** `dc09 decode` reads one frame from an argument, a file or
   standard input, as raw bytes or as hexadecimal text, and shows every
-  field, the checksum computed and the one received, and the data of the
+  field, the checksum received and the one computed, and the data of the
   event. With a key it decrypts the frame first.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
-  message from options, sends it over TCP or UDP as a transmitter (TX-01
-  to TX-05) and shows each frame sent, each answer and its meaning.
+  message from options (protocol, token, account, prefix, receiver number,
+  data, key, timeout, attempts), sends it as a transmitter (TX-01 to
+  TX-06) and shows each frame sent, each answer and its meaning.
 - **CLI-03** `dc09 listen PORT` waits on TCP and UDP as a receiver (RCV-01
-  to RCV-07) and prints each frame received and the answer given.
-- **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 and
-  prints, per case: the frame sent, the answer expected, the answer
-  received, the verdict and the section of the standard.
-- **CLI-05** `dc09 probe HOST:PORT` sends one supervision message and
-  prints one line: the result and the time to the answer in milliseconds.
+  to RCV-11) and prints each frame received and the answer given.
+- **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 over the
+  protocol chosen, for an account the user names, with the keys the user
+  names. Before the first frame it prints the receiver and the account.
+  Events it sends are test reports: `RP` in `SIA-DCS`, `602` in `ADM-CID`.
+  It waits 5 seconds for each answer unless set. Per case it prints the
+  frames sent, the answer expected, the answer received, the verdict and
+  the sections of the standard.
+- **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
+  one attempt, waits 10 seconds unless set, and prints one line: `OK` or
+  `FAIL`, the answer, and the time to it in milliseconds.
 - **CLI-06** Every command prints text, or JSON with `--format json`.
 - **CLI-07** Exit codes:
-  - `0`: success; for `check`, every judged case passed;
+  - `0`: success; for `check`, every judged case passed and the receiver
+    answered after every case;
   - `1`: an internal fault of the program;
-  - `2`: wrong arguments;
-  - `3`: the receiver answered wrongly; for `check`, a judged case failed;
-  - `4`: no answer within the timeout, or no connection;
+  - `2`: wrong arguments, or a port that cannot be opened;
+  - `3`: a refused frame, a negative or unable acknowledgement, a failed
+    case, or a case after which the receiver stopped answering;
+  - `4`: no answer or no connection, when nothing of code `3` happened;
   - `5`: a key is needed and none is found.
-- **CLI-08** A key is never given on the command line. It is read from the
-  macOS keychain, entry `dc09` and the key's name, set with a hidden
-  prompt by `dc09 key set NAME`; elsewhere from the environment variable
-  `DC09_KEY_<NAME>`. A missing key gives a message that names both places.
+- **CLI-08** A key is never given on the command line. `dc09 key set NAME`
+  stores it in the macOS keychain; the `security` command prompts for it,
+  so the key is never an argument of a process. On macOS a key is read
+  from the keychain, then from the environment variable `DC09_KEY_<NAME>`;
+  on Linux and Windows from the environment variable. A missing key gives
+  a message that names both places.
 - **CLI-09** Every command and option has help text (`--help`); completion
   scripts are printed for bash, zsh and fish.
 
 ## 10. Cases of `check`
 
-Each case sends frames to the receiver and compares the answer with the
-one the receiver function of section 6 gives for the same frame. After
-every case a valid `NULL` is sent: no acknowledgement means the case left
-the receiver unable to answer, and the case fails.
+Each case sends frames and compares the answer with the answer the
+receiver function (section 6) gives for the same frame: the token, the
+sequence, the receiver number, the prefix and the account; for an
+encrypted answer also that it decrypts with the key and has a timestamp.
+The pad and the time are not compared. No answer means: over UDP, no
+datagram within the timeout; over TCP, no bytes within the timeout, or the
+connection closed without bytes. After every case a valid `NULL` is sent,
+over TCP on a new connection; if it is not acknowledged, the case fails,
+judged or not. Cases that need a key of a length the user did not give
+are "not run", with the lengths missing.
 
 Judged by the standard:
 
-- **CHK-01** Plain `SIA-DCS` event: `ACK` with the same sequence and
-  account (RCV-01).
-- **CHK-02** Plain `ADM-CID` event: as CHK-01.
-- **CHK-03** `NULL`: as CHK-01 (RCV-06).
-- **CHK-04** Encrypted event with each key length given: `*ACK` that
-  decrypts with the key and carries a timestamp (RCV-01).
-- **CHK-05** Wrong checksum: no answer within the timeout (RCV-02).
-- **CHK-06** Unknown token: `DUH` (RCV-05).
-- **CHK-07** Encrypted event 60 seconds ahead, then 60 seconds behind:
-  `NAK` in the form of RCV-04, with a time within 2 seconds of the tool's
-  clock.
-- **CHK-08** Encrypted event with another key: no answer (RCV-03).
+- **CHK-01** Plain `SIA-DCS` test event: acknowledged (5.5.3.1, C.2.3.9).
+- **CHK-02** Plain `ADM-CID` test event: acknowledged.
+- **CHK-03** `NULL`, and `XNM` with an extended data block: acknowledged
+  with sequence `0000` (5.5.2.1, C.2.3.14).
+- **CHK-04** Test event with extended data blocks `M` and `V`:
+  acknowledged (5.5.1.8, C.2.3.10, C.2.3.11).
+- **CHK-05** Account of 16 hexadecimal digits with no receiver number and
+  a prefix of six digits, then an account of three digits: each
+  acknowledged (5.5.1.6, C.2.3.8).
+- **CHK-06** Checksum and account in lower-case hexadecimal: acknowledged
+  (5.4.7).
+- **CHK-07** Events with sequences `9999` and `0001`: each answer repeats
+  its sequence (5.5.1.5, C.2.3.7).
+- **CHK-08** Wrong checksum: no answer (5.6.2.2, C.2.3.5).
+- **CHK-09** Token `ABC-XYZ`, which no protocol uses: `DUH` (5.5.3.3,
+  5.6.2.3, C.2.3.6, C.2.3.15).
+- **CHK-10** For each key length given, encrypted test event, `*NULL` and
+  `*XNM`: `*ACK` (5.4, 5.5.2.1, 5.5.3.1, C.2.3.3, C.2.3.4).
+- **CHK-11** Timestamp window: `check` first sends a frame 10 minutes
+  behind and takes the receiver's time from the `NAK`. Relative to that
+  time, frames 15 seconds ahead and 35 seconds behind get `*ACK`, frames
+  25 seconds ahead and 45 seconds behind get `NAK` in the form of RCV-04.
+  The difference between the two clocks is printed, not judged (5.5.1.9,
+  5.5.3.2, 5.6.2.1, C.2.3.13).
+- **CHK-12** Encrypted event with another key of the same length: no
+  answer (5.6.2.4).
 
-Not settled by the standard; reported with what happened, not judged:
+Not settled by the standard; "reported" with what happened, not judged:
 
-- **CHK-09** A byte above 127 in the data block.
-- **CHK-10** A frame ended by carriage return and line feed.
-- **CHK-11** A length field that disagrees with the content.
-- **CHK-12** An encrypted frame without a timestamp.
-- **CHK-13** The same encrypted frame sent again after it was acknowledged.
-- **CHK-14** A plain event for an account that has a key.
-- **CHK-15** Over TCP: two frames in one segment, and one frame split over
-  two segments.
-- **CHK-16** Over UDP: a datagram longer than the length field allows.
+- **CHK-13** A byte above 127 in the data block.
+- **CHK-14** A frame ended by carriage return and line feed.
+- **CHK-15** A length field that disagrees with the content.
+- **CHK-16** An encrypted frame without a timestamp.
+- **CHK-17** An encrypted frame sent again, unchanged, after it was
+  acknowledged and within the window.
+- **CHK-18** A plain event for an account that has a key.
+- **CHK-19** Over TCP: two frames in one segment, and one frame split over
+  two segments sent one second apart.
+- **CHK-20** Over UDP: a valid frame followed by 100 bytes in the same
+  datagram, and a datagram of 8,192 bytes.
 
 ## 11. Probe
 
-- **PRB-01** `probe` sends `NULL`, or `*NULL` when a key is given, and
-  exits with `0` on an acknowledgement with the right account within the
-  timeout, otherwise with the code of CLI-07. The line printed starts with
-  `OK` or `FAIL`, so a monitoring system can match it.
+- **PRB-01** `probe` sends `NULL`, or `*NULL` when a key is given. It exits
+  with `0` on an acknowledgement, or an `RSP`, that carries the right
+  account, and otherwise with the code of CLI-07.
 - **PRB-02** `probe` sends no event that a monitoring centre would show to
   an operator.
