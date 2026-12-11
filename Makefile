@@ -49,8 +49,8 @@ doctest:  ## examples in haddock comments
 	cabal repl lib:dc09 --builddir=$(DOCTEST_BUILD) --with-compiler=$$(command -v doctest) \
 	    --repl-options=-Wno-missing-export-lists
 
+# jscpd 5 skips the files of .gitignore by itself; an empty scan is a failure.
 duplication:  ## at most 3 % duplicated lines in blocks of 50 tokens
-	# jscpd 5 skips the files of .gitignore by itself; an empty scan is a failure.
 	jscpd --min-tokens 50 --threshold 3 --fail-on-empty --reporters console src app test
 
 audit:  ## dependencies against the Haskell security advisories, but the accepted ones
