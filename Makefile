@@ -50,7 +50,8 @@ doctest:  ## examples in haddock comments
 	    --repl-options=-Wno-missing-export-lists
 
 duplication:  ## at most 3 % duplicated lines in blocks of 50 tokens
-	jscpd --min-tokens 50 --threshold 3 --gitignore --reporters console src app test
+	# jscpd 5 skips the files of .gitignore by itself; an empty scan is a failure.
+	jscpd --min-tokens 50 --threshold 3 --fail-on-empty --reporters console src app test
 
 audit:  ## dependencies against the Haskell security advisories
 	cabal-audit --fail-on-warning
