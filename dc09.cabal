@@ -19,11 +19,13 @@ common warnings
     -Wredundant-constraints
     -Wunused-packages
     -fwrite-ide-info
-    -hiedir=.hie
 
 library
   import: warnings
   hs-source-dirs: src
+  -- Each component writes its own folder: two modules named Main would
+  -- overwrite each other's .hie file, and weeder would miss a root.
+  ghc-options: -hiedir=.hie/library
   exposed-modules:
     DC09.Checksum
     DC09.CLI
@@ -38,6 +40,7 @@ library
 executable dc09
   import: warnings
   hs-source-dirs: app
+  ghc-options: -hiedir=.hie/program
   main-is: Main.hs
   build-depends:
     base,
@@ -47,6 +50,7 @@ test-suite spec
   import: warnings
   type: exitcode-stdio-1.0
   hs-source-dirs: test
+  ghc-options: -hiedir=.hie/spec
   main-is: Spec.hs
   other-modules:
     DC09.ChecksumSpec
@@ -55,7 +59,6 @@ test-suite spec
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
     base,
-    bytestring,
     dc09,
     hspec >=2.11 && <2.12,
     optparse-applicative,
