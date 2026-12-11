@@ -2,5 +2,10 @@
 # The checks that take seconds run before every record; `make all` and CI
 # run the rest. Enable once per clone: git config core.hooksPath .githooks
 set -eu
+# git puts its own folder first in PATH; cabal keeps PATH in its build
+# configuration and would configure every component again here and again
+# at the next build outside the hook.
+PATH=${PATH#"${GIT_EXEC_PATH:-}:"}
+export PATH
 scripts/check-text
 make --no-print-directory format-check lint build test
