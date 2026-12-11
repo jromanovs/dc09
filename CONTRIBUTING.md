@@ -5,7 +5,8 @@ How code enters this repository. The reasons are in
 
 ## Test first
 
-Every change follows seven steps, in this order, none skipped:
+Every change of behaviour follows seven steps, in this order, none
+skipped:
 
 1. **Red**: a failing test that describes the behaviour, named with the
    requirement identifier (`FRM-03 refuses a length that disagrees`). It is
@@ -20,42 +21,49 @@ Every change follows seven steps, in this order, none skipped:
 6. **Clean up**: no dead code, no debugging output, no temporary files.
 7. **Refactor**: names and structure; after each change, step 3 again.
 
-These are the three laws of test-driven development in Robert C. Martin,
-"Clean Code" (2008), chapter 9, with the clean-up and the documents made
-explicit. An expectation in an existing test is changed only together with
-the requirement it comes from.
+Steps 1 to 3 and 7 are the cycle of the three laws of test-driven
+development in "Clean Code" (2008), chapter 9; steps 4 to 6 extend it. An
+expectation in an existing test is changed only together with the
+requirement it comes from.
 
-Tests are fast, independent of each other and of the order they run in,
-repeatable without network or clock (time and random bytes are arguments),
-and pass or fail without reading their output (chapter 9, "F.I.R.S.T.").
+Two test suites:
+
+- **Unit**: the pure library. No network, no clock, no random source:
+  time and random bytes are arguments. Fast, independent of each other and
+  of their order, repeatable, and passing or failing without reading their
+  output ("Clean Code", chapter 9, "F.I.R.S.T.").
+- **Integration**: the program on sockets of the local machine: `check`
+  against `listen`, `probe`, the search for keys in all output. Run in CI
+  and by `make all`.
 
 ## One source for each fact (DRY)
 
 "Every piece of knowledge must have a single, unambiguous, authoritative
-representation within a system" (Hunt and Thomas, "The Pragmatic
-Programmer").
+representation within a system" ("The Pragmatic Programmer", 1999).
 
 - The layout of a frame is written once. The encoder and the decoder share
   the field definitions; the round-trip property (FRM-02) proves they agree.
 - The answer a receiver must give is written once, in the receiver
   function. `listen` sends it and `check` expects it; there is no second
-  table of expected answers.
+  table of expected answers (decision 0007).
 - Exit codes, refusal names and token names are each one type.
-- Duplicated code is found by `jscpd`; a block repeated twice is a
-  function.
+- Defaults of the program are set once, in SPECIFICATION.md and in one
+  module of code.
+- A block of code that carries the same fact twice becomes a function;
+  `jscpd` holds the limit of nfr.md.
 
 ## Code rules
 
 From "Clean Code", chapters 2 to 4, 7, 8, 12 and 17, applied to Haskell:
 
 - **Names** are words of the protocol (TERMS.md): `sequence`, `account`,
-  `pad`, not `seqNo`, `acc`, `buf`. No type or role in a name.
+  `pad`, not `seqNo`, `acc`, `buf`. No type or role in a name. Where a word
+  is also a Prelude name, such as `sequence`, the module hides the Prelude
+  name.
 - **Functions are small and do one thing**, at one level of abstraction. A
-  function longer than a screen is split. Pure by default: no function in
-  the library performs input or output except in the network, keychain and
-  command-line modules (decision 0003).
-- **No side effects hidden in a name**: a function that sends is in `IO`
-  and its name says so.
+  function longer than a screen is split.
+- **Pure by default**: input and output only in the three modules of
+  decision 0003; a function that sends is in `IO` and its name says so.
 - **Errors are values**: `Either Refusal Frame`, not exceptions. "Clean
   Code" prefers exceptions to error codes because codes are easy to
   ignore; in Haskell the type forces the caller to handle the `Left`, which
@@ -66,17 +74,26 @@ From "Clean Code", chapters 2 to 4, 7, 8, 12 and 17, applied to Haskell:
   used from one module that exposes only what the program needs.
 - **Comments say why**, never what. Before writing a comment, look for a
   better name.
-- **Simple design** in the order of Kent Beck's rules quoted in chapter
-  12: passes all tests, no duplication, says what it means, fewest
-  elements.
+- **Simple design**, the four rules quoted in chapter 12, in their order:
+  passes all tests, no duplication, says what it means, fewest elements.
 - **Leave the code cleaner than you found it**, within the change at hand.
 
 ## Checks
 
-`make all` runs, in this order: formatting (`fourmolu`, `cabal-gild`),
-`hlint`, the build with `-Werror`, `weeder`, `stan`, the tests with
-coverage, `doctest`, `jscpd`, `cabal-audit`. CI runs `make all` on Linux,
-and the build and the tests on macOS and Windows (decision 0008). A check is trusted only after it was seen to fail
+This is the one list of the checks; other documents refer to it. `make
+all` runs, in this order:
+
+1. formatting: `fourmolu`, `cabal-gild`;
+2. `hlint`, with the module and function restrictions of nfr.md;
+3. the build with `-Werror`;
+4. `weeder`, `stan`;
+5. the unit and integration tests with coverage, and `diff-cover`;
+6. `doctest`;
+7. `jscpd`;
+8. `cabal-audit`.
+
+CI runs `make all` on Linux, and the build and the tests on macOS and
+Windows (decision 0008). A check is trusted only after it was seen to fail
 once on a deliberate fault.
 
 Complexity has no tool for Haskell under GHC 9.10; it is held by the
