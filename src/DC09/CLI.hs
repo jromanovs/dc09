@@ -650,6 +650,9 @@ checkCommand environment format' options =
             clock <- now environment
             shift <- readIORef offset
             let bytes = supervisionFrame context
+            -- Over TCP on a new connection, so that bytes a case left in
+            -- the receiver's buffer do not decide the verdict (section 10).
+            when (protocol target == Tcp) (closeLink link)
             _ <- sendBytes link bytes
             got <- awaitAnswer
             pure (judge context (expect context (addUTCTime shift clock) bytes) got == Right ())

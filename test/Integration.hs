@@ -149,6 +149,19 @@ spec = do
       take 1 out `shouldSatisfy` mentions ["127.0.0.1", "#1234"]
       out `shouldSatisfy` mentions ["CHK-01", "CHK-12", "CHK-20", "passed", "reported", "not run"]
       code `shouldBe` ExitSuccess
+    it "CLI-04 check sends the NULL after a case over TCP on a new connection (section 10)" $ \(port, heard) -> do
+      _ <- dc09 keyring (checkArguments port "tcp")
+      said <- readIORef heard
+      let peer line = take 1 (drop 1 (Text.words line))
+          afterCase =
+            [ (previous, line)
+            | (previous, line) <- zip said (drop 1 said)
+            , plainNull line
+            , not (plainNull previous)
+            ]
+          plainNull = (" received NULL 0000 " `Text.isInfixOf`)
+      (length afterCase > 10, [pair | pair@(previous, line) <- afterCase, peer previous == peer line])
+        `shouldBe` (True, [])
     it "CLI-04 check passes every judged case over UDP within the bound of nfr.md" $ \(port, _) -> do
       start <- getMonotonicTime
       (code, out, _) <- dc09 keyring (checkArguments port "udp")
