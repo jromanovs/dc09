@@ -1,7 +1,11 @@
 # The one list of checks is CONTRIBUTING.md, section Checks; `all` runs it.
 HS_FILES := $(shell find app src test -name '*.hs')
-TEST_MODULES := $(shell find test -name '*Spec.hs' | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
+TEST_MODULES := $(shell find test -name '*Spec.hs' -not -name Spec.hs | sed -e 's|^test/||' -e 's|\.hs$$||' -e 's|/|.|g')
 COMPARE_BRANCH ?= main
+# One set of compiler flags for build and test, and a build folder of its own
+# for coverage: changed flags rebuild every module.
+GHC_FLAGS := --ghc-options=-Werror
+COVERAGE_BUILD := dist-coverage
 
 .PHONY: all text format-check lint build dead static test coverage diff doctest duplication audit format clean help
 
@@ -15,10 +19,10 @@ format-check:  ## fail if a file is not formatted
 	cabal-gild --mode=check dc09.cabal
 
 lint:  ## hlint, every hint a failure
-	hlint .
+	hlint app src test
 
 build:  ## compile every component with warnings as errors
-	cabal build all --ghc-options=-Werror
+	cabal build all $(GHC_FLAGS)
 
 dead:  ## code nobody calls; reads the .hie files of build
 	weeder --config weeder.toml --hie-directory .hie --require-hs-files
@@ -27,11 +31,11 @@ static:  ## stan observations; reads the .hie files of build
 	stan --hiedir=.hie --cabal-file-path=dc09.cabal --short
 
 test:  ## unit and integration tests
-	cabal test all --test-show-details=direct
+	cabal test all $(GHC_FLAGS) --test-show-details=direct
 
 coverage:  ## tests with coverage, written to lcov.info
-	cabal test all --enable-coverage --test-show-details=direct
-	hpc-codecov --format=lcov --out=lcov.info --exclude=Main --exclude=Paths_dc09 \
+	cabal test all $(GHC_FLAGS) --builddir=$(COVERAGE_BUILD) --enable-coverage --test-show-details=direct
+	hpc-codecov --format=lcov --out=lcov.info --build=$(COVERAGE_BUILD) --exclude=Main --exclude=Paths_dc09 \
 	    $(addprefix --exclude=,$(TEST_MODULES)) cabal:spec
 
 diff:  ## at least 85 % of the changed lines covered
@@ -53,7 +57,7 @@ format:  ## rewrite files in place
 
 clean:  ## remove build output and reports
 	cabal clean
-	rm -rf .hie lcov.info *.tix
+	rm -rf $(COVERAGE_BUILD) .hie lcov.info *.tix
 
 help:  ## this list
 	@grep -E '^[a-z-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
