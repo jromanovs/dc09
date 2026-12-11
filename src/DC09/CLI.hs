@@ -76,6 +76,7 @@ import DC09.Report qualified as Report
 import DC09.Transmitter (Action (..), Failure (..), Input (..), Message (..), initialState, step)
 import DC09.Transmitter qualified as Transmitter
 import DC09.Transport (Endpoint (Endpoint), Protocol (..), parseEndpoint)
+import DC09.Windows1252 (fromString)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
@@ -88,7 +89,7 @@ import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Text.IO qualified as Text.IO
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
 import Data.Version (showVersion)
@@ -186,7 +187,7 @@ data Target = Target
 data SendOptions = SendOptions
   { sendTarget :: Target
   , sendKind :: Kind
-  , dataText :: Maybe String
+  , dataText :: Maybe ByteString
   , sendKey :: Maybe Text
   , transmitter :: Transmitter.Settings
   }
@@ -317,7 +318,8 @@ sendOptions =
           <> help "The kind of message; a test report by default"
       )
     <*> optional
-      ( strOption
+      ( option
+          windows1252Reader
           (long "data" <> metavar "TEXT" <> help "The data block; a test report (RP, 602) by default")
       )
     <*> optional
@@ -389,13 +391,22 @@ probeOptions =
           <> help "Wait for the answer: 1 to 60 s, 10 by default"
       )
 
+-- | Text a user types, as the bytes of a frame (FRM-08).
+windows1252Reader :: ReadM ByteString
+windows1252Reader = eitherReader (maybe (Left (Text.unpack (outsideWindows1252 "the data"))) Right . fromString)
+
+outsideWindows1252 :: Text -> Text
+outsideWindows1252 what =
+  what
+    <> " has a character Windows-1252 does not have; give the frame as hexadecimal digits with --hex"
+
 wordReader :: [(String, a)] -> ReadM a
 wordReader words' = eitherReader $ \given ->
   maybe (Left ("one of " <> unwords (fmap fst words') <> " expected")) Right (lookup given words')
 
 hexReader :: Int -> Int -> ReadM HexNumber
 hexReader shortest longest = eitherReader $ \given ->
-  case makeHexNumber (Char8.pack given) of
+  case makeHexNumber (encodeUtf8 (Text.pack given)) of
     Just number | length given >= shortest && length given <= longest -> Right number
     _ -> Left (show shortest <> " to " <> show longest <> " hexadecimal digits expected")
 
@@ -416,7 +427,7 @@ nameReader = eitherReader $ \given ->
 accountKeyReader :: ReadM (HexNumber, Text)
 accountKeyReader = eitherReader $ \given -> case break (== '=') given of
   (number, '=' : name)
-    | Just account' <- makeHexNumber (Char8.pack number)
+    | Just account' <- makeHexNumber (encodeUtf8 (Text.pack number))
     , length number >= 3 ->
         Right (account', Text.pack name)
   _ -> Left "ACCOUNT=NAME expected, such as 1234=panel"
@@ -461,8 +472,7 @@ withNames environment (Just path) next =
 decodeCommand :: Environment -> Format -> DecodeOptions -> IO Outcome
 decodeCommand environment format' options = do
   given <- case (frameText options, file options) of
-    (Just text, _) | all (<= '\255') text -> pure (Right (Char8.pack text))
-    (Just _, _) -> pure (Left "the frame has characters above 255; give it as hexadecimal digits with --hex")
+    (Just text, _) -> pure (maybe (Left (outsideWindows1252 "the frame")) Right (fromString text))
     (Nothing, path) -> readInput environment (fromMaybe "-" path)
   case given >>= bytesOf of
     Left why -> complain environment why >> pure Exit.Arguments
@@ -484,9 +494,9 @@ decodeCommand environment format' options = do
       | otherwise = Right raw
 
 -- | The frame a message starts from: a test report unless data is given.
-templateOf :: Target -> Kind -> Maybe String -> Frame
+templateOf :: Target -> Kind -> Maybe ByteString -> Frame
 templateOf target kind' given =
-  Frame (Token kind' False) address' (maybe defaultData Char8.pack given) [] Nothing
+  Frame (Token kind' False) address' (fromMaybe defaultData given) [] Nothing
   where
     address' = Address supervisionSequence (targetReceiver target) (targetPrefix target) (targetAccount target)
     accountText = "#" <> hexText (targetAccount target) <> "|"

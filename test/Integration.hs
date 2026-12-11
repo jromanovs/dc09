@@ -23,6 +23,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isDigit, isUpper)
+import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
@@ -92,6 +93,20 @@ spec = do
           , ["frobnicate"]
           ]
       fmap (\(code, _, _) -> code) results `shouldBe` replicate 4 (ExitFailure 2)
+    it "CLI-07 exits with 2 on an account or data with a character the frame cannot carry" $ do
+      results <-
+        traverse
+          (dc09 [])
+          [ ["send", "127.0.0.1:1", "--account", "12\x0141" <> "4"]
+          , ["send", "127.0.0.1:1", "--account", "1234", "--data", "#1234|NRP \x0101"]
+          , ["decode", "\n0000000A\"SIA-DCS\"0001L0#1234[#1234|A\x0101]\r"]
+          ]
+      fmap (\(code, _, _) -> code) results `shouldBe` replicate 3 (ExitFailure 2)
+    it "CLI-01 reads a frame given as text in Windows-1252, the euro sign included" $ do
+      (code, out, _) <-
+        dc09 [] ["decode", Char8.unpack (wrap "\"SIA-DCS\"0001L0#1234[#1234|NRP/A\x80]") & fmap euro]
+      code `shouldBe` ExitSuccess
+      out `shouldSatisfy` mentions ["#1234|NRP/A\x20AC"]
     it "CLI-08 exits with 5 when a key is needed and none is found, and names both places" $ do
       (code, _, err) <- dc09 [] ["decode", "--key", "panel", Char8.unpack encryptedFrame]
       code `shouldBe` ExitFailure 5
@@ -214,6 +229,10 @@ spec = do
     isAnswer = \case
       Got bytes -> "ACK" `ByteString.isInfixOf` bytes
       _ -> False
+
+-- | The euro sign as a terminal gives it, in place of its Windows-1252 byte.
+euro :: Char -> Char
+euro character = if character == '\x80' then '\x20AC' else character
 
 -- | The identifiers of requirements, written in bold where they are set.
 identifiers :: Text -> [Text]

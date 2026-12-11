@@ -2,9 +2,11 @@
 -- (SPECIFICATION.md, FRM-06, annex E of the standard). The text libraries
 -- have no decoder for it: the 27 characters between 0x80 and 0x9F that
 -- differ from Latin-1 are this table.
-module DC09.Windows1252 (unassigned, toChar) where
+module DC09.Windows1252 (unassigned, toChar, fromString) where
 
-import Data.Char (chr)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Char (chr, ord)
 import Data.Maybe (fromMaybe)
 import Data.Word (Word8)
 
@@ -21,6 +23,24 @@ toChar :: Word8 -> Char
 toChar byte
   | unassigned byte = '\xFFFD'
   | otherwise = fromMaybe (chr (fromIntegral byte)) (lookup byte differences)
+
+-- | The bytes of a text a user gives, when Windows-1252 has every
+-- character of it.
+--
+-- >>> fromString "NRP \x20AC"
+-- Just "NRP \128"
+-- >>> fromString "\x0101"
+-- Nothing
+fromString :: String -> Maybe ByteString
+fromString = fmap ByteString.pack . traverse fromChar
+
+fromChar :: Char -> Maybe Word8
+fromChar character = case [byte | (byte, other) <- differences, other == character] of
+  byte : _ -> Just byte
+  []
+    | ord character < 0x80 || (ord character >= 0xA0 && ord character <= 0xFF) ->
+        Just (fromIntegral (ord character))
+    | otherwise -> Nothing
 
 differences :: [(Word8, Char)]
 differences =
