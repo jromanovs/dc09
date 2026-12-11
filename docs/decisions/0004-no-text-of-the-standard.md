@@ -20,14 +20,16 @@ Tests need known-good values.
 
 The repository refers to sections of the standard by number and states
 requirements in its own words. Known-good values come from public
-sources: the CRC-16/ARC check value of the CRC catalogue and the AES-CBC
-vectors of NIST SP 800-38A, appendix F.2. Frames in tests are built by the
-tests; agreement of encoder and decoder is proved by the round-trip
-property (FRM-02).
+sources: the CRC-16/ARC check value of the CRC catalogue and the AES
+vectors of NIST SP 800-38A, appendices F.1 and F.2. Frames in tests are
+built by the tests; agreement of encoder and decoder is proved by the
+round-trip property (FRM-02).
 
 ## Consequences
 
 - The repository can be public.
-- An error shared by the encoder and the decoder would pass the round-trip
-  property; the public vectors cover the checksum and the cipher, where
-  such an error would matter most.
+- An error shared by the encoder and the decoder, such as a wrong order
+  of fields or a wrong scope of the length, would pass the round-trip
+  property. An interoperability test in CI exchanges frames with an
+  independent open-source DC-09 implementation, chosen in its own record
+  when the CI is set up.

@@ -19,9 +19,9 @@ are needed by whoever changes them later, and are lost in commit messages.
 
 Every decision that is costly to undo is a file
 `docs/decisions/NNNN-name.md`: context, options, decision, consequences,
-status. An accepted record is not edited: a new decision is a new record
-with the line "Replaces NNNN", and the old one gets the status
-`superseded`.
+status. An accepted record is not edited, except its status line: a new
+decision is a new record with the line "Replaces NNNN", and the old one
+gets the status `superseded`.
 
 ## Consequences
 

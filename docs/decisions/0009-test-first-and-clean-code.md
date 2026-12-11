@@ -18,13 +18,12 @@ applied unevenly.
 ## Decision
 
 Test-driven development in seven steps, the code rules of "Clean Code"
-(Robert C. Martin, 2008) and one source for each fact (DRY), as written in
-CONTRIBUTING.md. Every rule a tool can hold is in `make all`: formatting,
-`hlint` with partial functions banned, `-Werror`, `weeder`, `stan`, tests
-with coverage of changed lines, `doctest`, `jscpd`, `cabal-audit`.
+(2008) and one source for each fact (DRY), as written in CONTRIBUTING.md.
+Every rule a tool can hold is a step of `make all`; CONTRIBUTING.md holds
+the list.
 
 ## Consequences
 
 - Each requirement identifier leads to its tests by `grep`.
-- Complexity has no tool for Haskell; it stays with the function-length
-  rule and review.
+- Complexity has no tool for Haskell under GHC 9.10; it stays with the
+  function-length rule and review.

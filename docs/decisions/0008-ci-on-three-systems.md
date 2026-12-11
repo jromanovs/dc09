@@ -22,8 +22,10 @@ The Windows runner image of GitHub lists no GNU `make`.
 
 GitHub Actions. `ubuntu-latest` runs `make all`. `macos-latest` and
 `windows-latest` run `cabal build all --ghc-options=-Werror` and
-`cabal test all`. A release builds one executable on each of the three and
-attaches them to the release with their SHA-256 sums.
+`cabal test all`. A release builds one executable on each of the three,
+compares the libraries it links to with the list in the repository
+(nfr.md, Portability), and attaches the executables to the release with
+their SHA-256 sums.
 
 ## Consequences
 

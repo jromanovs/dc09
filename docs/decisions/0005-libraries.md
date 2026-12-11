@@ -8,6 +8,16 @@
 The standard library of GHC has no sockets, no AES, no command-line
 parser and no JSON. Each added library is code to trust and to update.
 
+## Options
+
+- Parser: `attoparsec`, faster, with errors that name less of the input;
+  or `megaparsec`, with labels for each field.
+- Keychain: the Hackage package `keyring`, whose version 0.1.0.5 requires
+  `base` below 4.10 and does not build with GHC 9.10; or the macOS
+  `security` command called as a process.
+- Random bytes: a separate package; or the random source of `crypton`,
+  already needed for AES.
+
 ## Decision
 
 One library per job, versions from the Hackage index of 2026-12-11:

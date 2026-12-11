@@ -7,7 +7,8 @@
 
 The protocol's rules depend on the clock (the timestamp window) and on
 random bytes (the pad). Code that reads the clock and the random source
-itself cannot be tested with fixed inputs, and its tests need a network.
+itself gives a different result on every run, and code that opens
+sockets needs a network in its tests.
 
 ## Options
 
@@ -18,8 +19,11 @@ itself cannot be tested with fixed inputs, and its tests need a network.
 
 ## Decision
 
-The library is pure, except three modules: the network, the keychain and
-the command line. The receiver is a function from settings, the clock
+The library is pure, except three modules: `DC09.Network` (sockets),
+`DC09.Keychain` (the `security` command and the environment) and
+`DC09.CLI` (arguments, the terminal, the clock and the random source). The
+clock reading and the random bytes are taken in `DC09.CLI` and passed in
+as arguments. The receiver is a function from settings, the clock
 reading and the bytes of a frame to the answer (SPECIFICATION.md, section
 6). The transmitter is a function from settings, the state of the message
 in flight and an event to the next action (section 7). The pad is built
@@ -32,4 +36,4 @@ from random bytes given as an argument.
 - `listen` and `check` call the same receiver function, so the verdicts of
   `check` cannot drift from the answers of `listen` (decision 0007).
 - `.hlint.yaml` restricts the input and output libraries to the three
-  modules.
+  modules (nfr.md, Maintainability).

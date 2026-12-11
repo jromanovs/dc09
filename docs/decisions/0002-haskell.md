@@ -5,9 +5,12 @@
 
 ## Context
 
-The program must be written in a functional language, run on Linux, macOS
-and Windows, and be installed by copying one file to a monitoring server.
-It needs AES-CBC, TCP and UDP sockets, a parser and a command-line parser.
+The rules of the protocol are functions: from a frame, a clock reading
+and settings to an answer. A language whose compiler checks that a
+function has no side effects holds this structure without review. The
+program runs on Linux, macOS and Windows and is installed by copying one
+file to a monitoring server. It needs AES-CBC, TCP and UDP sockets, a
+parser and a command-line parser.
 
 ## Options
 
