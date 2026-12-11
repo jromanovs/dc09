@@ -30,6 +30,7 @@ library
     DC09.Checksum
     DC09.Cipher
     DC09.CLI
+    DC09.Event
     DC09.Frame
     DC09.Hex
     DC09.Receiver
@@ -70,6 +71,7 @@ test-suite spec
     DC09.ChecksumSpec
     DC09.CipherSpec
     DC09.CLISpec
+    DC09.EventSpec
     DC09.FrameSpec
     DC09.Generators
     DC09.ReceiverSpec
