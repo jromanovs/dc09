@@ -37,7 +37,9 @@ characteristics of ISO/IEC 25010:2011.
   (CLI-08, ENC-04, RCV-07). Check: a test runs every command with a known
   test key, records the arguments of the `security` command it calls and
   searches them and all output for the key in hexadecimal and in text form.
-- No dependency with a published advisory. Check: `cabal-audit` in CI.
+- No dependency with a published advisory, except those
+  `audit-exceptions.txt` accepts, each with its reason. Check:
+  `scripts/audit`, which runs `cabal-audit` in CI.
 - The pad comes from a cryptographic random source (ENC-02). Check: the
   random source and the clock may be imported only by the command-line
   module, a restriction in `.hlint.yaml`; and the test of ENC-02 that two
