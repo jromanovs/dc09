@@ -10,6 +10,7 @@
     - {name: last, within: []}
     - {name: fromJust, within: [], message: "Use maybe or case"}
     - {name: read, within: [], message: "Use readMaybe"}
+    - {name: readFloat, within: [], message: "Unbounded memory on a large exponent (HSEC-2023-0007)"}
     - {name: (!!), within: [], message: "Use pattern matching or a Map"}
     - {name: error, within: [], message: "Return Either"}
     - {name: undefined, within: []}
