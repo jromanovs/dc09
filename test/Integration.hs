@@ -1,0 +1,323 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The program on sockets of the local machine (CONTRIBUTING.md, two test
+-- suites): every command through 'run', with output captured and keys
+-- given in memory.
+module Main (main) where
+
+import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Exception (bracket)
+import Control.Monad (void)
+import DC09.CLI (Environment (..), run, systemEnvironment)
+import DC09.Checksum (checksum)
+import DC09.Cipher (parseKey)
+import DC09.Frame (seal, wrap)
+import DC09.Hex (encodeHex, showHex)
+import DC09.Keychain (Platform (..), Security (..), keychainKeys)
+import DC09.Network (Received (..), closeLink, freePort, openLink, receiveFrame, sendBytes)
+import DC09.Transport (Endpoint (..), Protocol (..))
+import Data.Aeson (Value (..), decodeStrict)
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.Map qualified as Map
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeLatin1, encodeUtf8)
+import GHC.Clock (getMonotonicTime)
+import System.Exit (ExitCode (..))
+import Test.Hspec (Spec, around, describe, hspec, it, shouldBe, shouldSatisfy)
+
+main :: IO ()
+main = hspec spec
+
+spec :: Spec
+spec = do
+  describe "decode" $ do
+    it "CLI-01 shows every field, the checksum received and the one computed, and the data of the event" $ do
+      (code, out, _) <- dc09 [] ["decode", Char8.unpack plainFrame]
+      code `shouldBe` ExitSuccess
+      out
+        `shouldSatisfy` mentions
+          [ "SIA-DCS"
+          , "0002"
+          , "R1"
+          , "L232"
+          , "#78919"
+          , "#78919|NFA129"
+          , "[M] 00:0A:3C"
+          , "_14:12:04,09-25-2026"
+          , "received " <> plainChecksum
+          , "computed " <> plainChecksum
+          , "FA"
+          , "129"
+          ]
+    it "CLI-01 reads hexadecimal text from standard input and a file" $ do
+      (fromInput, _, _) <- dc09With (inputs [("-", encodeHex plainFrame)]) ["decode", "--hex"]
+      (fromFile, out, _) <-
+        dc09With (inputs [("frame.txt", plainFrame <> "\n")]) ["decode", "--file", "frame.txt"]
+      (fromInput, fromFile) `shouldBe` (ExitSuccess, ExitSuccess)
+      out `shouldSatisfy` mentions ["SIA-DCS"]
+    it "CLI-01 decrypts the frame first when a key is named" $ do
+      (code, out, _) <- dc09 keyring ["decode", "--key", "panel", Char8.unpack encryptedFrame]
+      code `shouldBe` ExitSuccess
+      out `shouldSatisfy` mentions ["*SIA-DCS", "#1234|NRP"]
+    it "PAY-03 decode shows the names of a user's file" $ do
+      (_, out, _) <-
+        dc09With
+          (inputs [("names.txt", "FA Fire alarm\n")])
+          ["decode", "--events", "names.txt", Char8.unpack plainFrame]
+      out `shouldSatisfy` mentions ["Fire alarm"]
+    it "CLI-06 prints JSON with --format json" $ do
+      (_, out, _) <- dc09 [] ["decode", "--format", "json", Char8.unpack plainFrame]
+      fmap (decodeStrict . encodeUtf8) out `shouldSatisfy` \case
+        [Just (Object fields)] -> all (`KeyMap.member` fields) ["token", "sequence", "account", "checksum", "event"]
+        _ -> False
+    it "CLI-07 exits with 3 on a refused frame and names the field" $ do
+      (code, out, _) <- dc09 [] ["decode", "\n0000000A\"SIA-DCS\"00x2L0#1234[]\r"]
+      code `shouldBe` ExitFailure 3
+      out `shouldSatisfy` mentions ["length"]
+    it "CLI-07 exits with 2 on wrong arguments" $ do
+      results <-
+        traverse
+          (dc09 [])
+          [ ["decode", "--hex", "xyz"]
+          , ["send", "nowhere", "--account", "1234"]
+          , ["send", "127.0.0.1:1", "--account", "12"]
+          , ["frobnicate"]
+          ]
+      fmap (\(code, _, _) -> code) results `shouldBe` replicate 4 (ExitFailure 2)
+    it "CLI-08 exits with 5 when a key is needed and none is found, and names both places" $ do
+      (code, _, err) <- dc09 [] ["decode", "--key", "panel", Char8.unpack encryptedFrame]
+      code `shouldBe` ExitFailure 5
+      err `shouldSatisfy` mentions ["dc09 key set panel", "DC09_KEY_PANEL"]
+    it "CLI-09 every command has help, and completion scripts are printed for bash, zsh and fish" $ do
+      helps <-
+        traverse
+          (\command -> dc09 [] [command, "--help"])
+          ["decode", "send", "listen", "check", "probe", "key"]
+      scripts <-
+        traverse (\shell -> dc09 [] ["--" <> shell <> "-completion-script", "dc09"]) ["bash", "zsh", "fish"]
+      fmap (\(code, out, _) -> code == ExitSuccess && not (null out)) (helps <> scripts)
+        `shouldSatisfy` and
+  describe "receiver and transmitter on this machine" $ around withListener $ do
+    it "CLI-03 listen prints each frame received and the answer given" $ \(port, heard) -> do
+      _ <- dc09 [] ["send", local port, "--account", "1234"]
+      said <- readIORef heard
+      said `shouldSatisfy` mentions ["SIA-DCS", "#1234", "ACK"]
+    it "CLI-02 send shows the frame sent and the answer, and exits with 0 over TCP and UDP" $ \(port, _) -> do
+      results <-
+        traverse
+          ( \protocol -> dc09 keyring ["send", local port, "--protocol", protocol, "--account", "1234", "--key", "panel"]
+          )
+          ["tcp", "udp"]
+      fmap
+        (\(code, out, _) -> (code, all (`elem` Text.words (Text.unwords out)) ["sent", "answer"]))
+        results
+        `shouldBe` replicate 2 (ExitSuccess, True)
+    it "TX-06 RCV-11 a TCP connection stays open for further frames" $ \(port, _) -> do
+      opened <- openLink Tcp (Endpoint "127.0.0.1" (show port))
+      answers <- case opened of
+        Right link -> do
+          answers <- traverse (\frame -> sendBytes link frame >> receiveFrame link 2) [nullFrame, nullFrame]
+          closeLink link
+          pure answers
+        Left _ -> pure []
+      fmap isAnswer answers `shouldBe` [True, True]
+    it "CLI-04 check passes every judged case over TCP, and prints the receiver and the account first" $ \(port, _) -> do
+      (code, out, _) <- dc09 keyring (checkArguments port "tcp")
+      take 1 out `shouldSatisfy` mentions ["127.0.0.1", "#1234"]
+      out `shouldSatisfy` mentions ["CHK-01", "CHK-12", "CHK-20", "passed", "reported", "not run"]
+      code `shouldBe` ExitSuccess
+    it "CLI-04 check passes every judged case over UDP within the bound of nfr.md" $ \(port, _) -> do
+      start <- getMonotonicTime
+      (code, out, _) <- dc09 keyring (checkArguments port "udp")
+      finish <- getMonotonicTime
+      (code, finish - start < 60) `shouldBe` (ExitSuccess, True)
+      out `shouldSatisfy` mentions ["CHK-20"]
+    it "CLI-05 PRB-01 probe prints one line with OK, the answer and the time in milliseconds" $ \(port, _) -> do
+      (code, out, _) <- dc09 keyring ["probe", local port, "--account", "1234", "--key", "panel"]
+      (code, length out) `shouldBe` (ExitSuccess, 1)
+      out `shouldSatisfy` mentions ["OK", "*ACK", "ms"]
+    it "PRB-02 probe sends only a supervision message" $ \(port, heard) -> do
+      _ <- dc09 [] ["probe", local port, "--account", "1234"]
+      said <- readIORef heard
+      said `shouldSatisfy` \lines' ->
+        mentions ["NULL"] lines' && not (mentions ["SIA-DCS"] lines') && not (mentions ["ADM-CID"] lines')
+    it "no output of any command carries the key, in hexadecimal or as text" $ \(port, heard) -> do
+      outputs <-
+        traverse
+          (dc09 keyring)
+          [ ["decode", "--key", "k128", Char8.unpack encryptedFrame]
+          , ["decode", "--key", "k128", "--format", "json", Char8.unpack encryptedFrame]
+          , ["send", local port, "--account", "1234", "--key", "k256"]
+          , ["probe", local port, "--account", "1234", "--key", "k192", "--format", "json"]
+          , checkArguments port "tcp" <> ["--format", "json"]
+          ]
+      (storing, _, _, calls) <- program keyring Map.empty
+      stored <- run storing ["key", "set", "k128"]
+      said <- readIORef heard
+      arguments <- readIORef calls
+      let everything =
+            Text.toUpper (Text.unwords (said <> arguments <> concatMap (\(_, out, err) -> out <> err) outputs))
+      stored `shouldBe` ExitSuccess
+      arguments `shouldSatisfy` any ("add-generic-password -s dc09 -a k128 -U -w" `Text.isSuffixOf`)
+      fmap (`Text.isInfixOf` everything) secrets `shouldBe` fmap (const False) secrets
+  describe "no receiver" $
+    it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
+      port <- freePort
+      start <- getMonotonicTime
+      results <-
+        traverse
+          ( \protocol -> dc09 [] ["probe", local port, "--protocol", protocol, "--account", "1234", "--timeout", "1"]
+          )
+          ["tcp", "udp"]
+      finish <- getMonotonicTime
+      (fmap (\(code, out, _) -> (code, mentions ["FAIL"] out)) results, finish - start < 4)
+        `shouldBe` (replicate 2 (ExitFailure 4, True), True)
+  where
+    local port = "127.0.0.1:" <> show port
+    checkArguments port protocol =
+      [ "check"
+      , local port
+      , "--protocol"
+      , protocol
+      , "--account"
+      , "1234"
+      , "--key"
+      , "k128"
+      , "--key"
+      , "k192"
+      , "--key"
+      , "k256"
+      , "--timeout"
+      , "1"
+      ]
+    isAnswer = \case
+      Got bytes -> "ACK" `ByteString.isInfixOf` bytes
+      _ -> False
+
+-- | A listener on a free port with the keys of 'keyring' for the account
+-- 1234, plain events allowed for it; its output is collected.
+withListener :: ((Int, IORef [Text]) -> IO ()) -> IO ()
+withListener test = do
+  port <- freePort
+  (environment, heard, _, _) <- program keyring Map.empty
+  let arguments =
+        [ "listen"
+        , show port
+        , "--account-key"
+        , "1234=k128"
+        , "--account-key"
+        , "1234=k192"
+        , "--account-key"
+        , "1234=k256"
+        , "--allow-plain"
+        , "1234"
+        ]
+  bracket (forkIO (void (run environment arguments))) killThread $ \_ -> do
+    waitFor heard 50
+    test (port, heard)
+  where
+    waitFor heard tries = do
+      said <- readIORef heard
+      if mentions ["listening"] said || tries <= (0 :: Int)
+        then pure ()
+        else threadDelay 100000 >> waitFor heard (tries - 1)
+
+dc09 :: [(Text, Text)] -> [String] -> IO (ExitCode, [Text], [Text])
+dc09 keys' = dc09With (keys', Map.empty)
+
+dc09With ::
+  ([(Text, Text)], Map.Map FilePath ByteString) -> [String] -> IO (ExitCode, [Text], [Text])
+dc09With (keys', files) arguments = do
+  (environment, out, err, _) <- program keys' files
+  code <- run environment arguments
+  (,,) code <$> readIORef out <*> readIORef err
+
+inputs :: [(FilePath, ByteString)] -> ([(Text, Text)], Map.Map FilePath ByteString)
+inputs files = ([], Map.fromList files)
+
+-- | The program with its output collected, files in memory and a keychain
+-- of the keys given, by name and in text form; the arguments of every
+-- call of security are collected too.
+program ::
+  [(Text, Text)] ->
+  Map.Map FilePath ByteString ->
+  IO (Environment, IORef [Text], IORef [Text], IORef [Text])
+program keys' files = do
+  out <- newIORef []
+  err <- newIORef []
+  calls <- newIORef []
+  system <- systemEnvironment
+  let append ref line = atomicModifyIORef' ref (\lines' -> (lines' <> Text.lines line, ()))
+      record arguments = append calls (Text.unwords (fmap Text.pack arguments))
+      stored arguments = case dropWhile (/= "-a") arguments of
+        _ : name : _ -> lookup (Text.pack name) keys'
+        _ -> Nothing
+      security =
+        Security
+          { capture = \arguments -> do
+              record arguments
+              pure
+                (maybe (ExitFailure 44, "") (\key' -> (ExitSuccess, encodeUtf8 key' <> "\n")) (stored arguments))
+          , prompt = \arguments -> record arguments >> pure ExitSuccess
+          }
+      environment =
+        system
+          { say = append out
+          , complain = append err
+          , keys = keychainKeys MacOS security (const (pure Nothing))
+          , readInput = \path -> pure (maybe (Left "no such file") Right (Map.lookup path files))
+          }
+  pure (environment, out, err, calls)
+
+mentions :: [Text] -> [Text] -> Bool
+mentions words' lines' = all (`Text.isInfixOf` Text.unlines lines') words'
+
+-- | Keys by name, in the form a user stores them.
+keyring :: [(Text, Text)]
+keyring =
+  [ ("k128", textKey)
+  , ("k192", Text.replicate 48 "B")
+  , ("k256", Text.replicate 64 "C")
+  , ("panel", textKey)
+  ]
+
+textKey :: Text
+textKey = "text:dc09-test-key-42"
+
+-- | The keys of 'keyring' in the forms a leak would show them.
+secrets :: [Text]
+secrets =
+  [ "DC09-TEST-KEY-42"
+  , "646330392D746573742D6B65792D3432"
+  , Text.replicate 48 "B"
+  , Text.replicate 64 "C"
+  ]
+
+plainCounted :: ByteString
+plainCounted = "\"SIA-DCS\"0002R1L232#78919[#78919|NFA129][M00:0A:3C]_14:12:04,09-25-2026"
+
+plainFrame :: ByteString
+plainFrame = wrap plainCounted
+
+plainChecksum :: Text
+plainChecksum = decodeLatin1 (showHex 4 (toInteger (checksum plainCounted)))
+
+-- | An encrypted test event for the account 1234 with the key of 128 bits.
+encryptedFrame :: ByteString
+encryptedFrame = case parseKey textKey of
+  Right key' ->
+    wrap
+      ( "\"*SIA-DCS\"0001L0#1234["
+          <> fromMaybe "" (seal key' (ByteString.replicate 16 1) "#1234|NRP]_12:00:00,01-01-2026")
+      )
+  Left _ -> ""
+
+nullFrame :: ByteString
+nullFrame = wrap "\"NULL\"0000L0#1234[]"

@@ -1,17 +1,688 @@
--- | The command line: parses the arguments and hands the work to the
--- library (decision 0003).
-module DC09.CLI (main, programInfo) where
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
 
+-- | The command line: parses the arguments, reads the clock, the random
+-- source, keys and files, and hands the work to the library (decision
+-- 0003). Everything the program says goes through 'Environment', so that
+-- a test runs every command in its own process.
+module DC09.CLI
+  ( main
+  , programInfo
+  , Environment (..)
+  , systemEnvironment
+  , run
+  ) where
+
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.MVar (newMVar, withMVar)
+import Control.Exception
+  ( IOException
+  , SomeAsyncException
+  , SomeException
+  , catch
+  , finally
+  , fromException
+  , throwIO
+  , try
+  )
+import Control.Monad (when)
+import Crypto.Random (getRandomBytes)
+import DC09.Check
+  ( Case (..)
+  , Context (Context)
+  , Exchange (..)
+  , Moment (..)
+  , Plan (..)
+  , Shape (..)
+  , Step (..)
+  , Verdict (NotRunBecause)
+  , cases
+  , describeBytes
+  , describeFrame
+  , expect
+  , judge
+  , receiverClock
+  , supervisionFrame
+  , verdict
+  )
+import DC09.Check qualified as Check
+import DC09.Cipher (Key)
+import DC09.Event (Names, readNames)
+import DC09.ExitCodes (Outcome, exitCode)
+import DC09.ExitCodes qualified as Exit
+import DC09.Frame
+  ( Address (..)
+  , Decoded (..)
+  , Envelope (..)
+  , Frame (..)
+  , HexNumber
+  , Kind (..)
+  , Token (..)
+  , decode
+  , hexText
+  , makeHexNumber
+  , nakAddress
+  , supervisionSequence
+  )
+import DC09.Hex (decodeHex)
+import DC09.Keychain (KeyFault (..), Keys (..), systemKeys)
+import DC09.Network (Link, Received (..), closeLink, openLink, receiveFrame, sendBytes, serve)
+import DC09.Receiver (Reception (..), defaultSettings, receive)
+import DC09.Receiver qualified as Receiver
+import DC09.Refusal (Refusal (..))
+import DC09.Refusal qualified as Field
+import DC09.Report (Format (..), Record, formatNames, render)
+import DC09.Report qualified as Report
+import DC09.Transmitter (Action (..), Failure (..), Input (..), Message (..), initialState, step)
+import DC09.Transmitter qualified as Transmitter
+import DC09.Transport (Endpoint (Endpoint), Protocol (..), parseEndpoint)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
+import Data.Char (isSpace)
+import Data.Foldable (traverse_)
+import Data.Functor ((<&>))
+import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.Map qualified as Map
+import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.IO qualified as Text.IO
+import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
 import Data.Version (showVersion)
+import GHC.Clock (getMonotonicTime)
 import Options.Applicative
 import Paths_dc09 (version)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitWith)
+import System.IO (BufferMode (..), hFlush, hSetBuffering, hSetEncoding, stderr, stdout, utf8)
+import Text.Read (readMaybe)
+
+-- | What a command may do outside itself.
+data Environment = Environment
+  { say :: Text -> IO ()
+  -- ^ A line of the report, on standard output.
+  , complain :: Text -> IO ()
+  -- ^ A line on standard error.
+  , now :: IO UTCTime
+  , randomBytes :: Int -> IO ByteString
+  , keys :: Keys
+  , readInput :: FilePath -> IO (Either Text ByteString)
+  -- ^ A file, or standard input for @-@.
+  }
+
+-- | The machine itself; lines of concurrent connections do not mix.
+systemEnvironment :: IO Environment
+systemEnvironment = do
+  lock <- newMVar ()
+  traverse_ (`hSetEncoding` utf8) [stdout, stderr]
+  hSetBuffering stdout LineBuffering
+  pure
+    Environment
+      { say = \line -> withMVar lock (const (Text.IO.putStrLn line >> hFlush stdout))
+      , complain = withMVar lock . const . Text.IO.hPutStrLn stderr
+      , now = getCurrentTime
+      , randomBytes = getRandomBytes
+      , keys = systemKeys
+      , readInput = \path -> do
+          read' <- try (if path == "-" then ByteString.getContents else ByteString.readFile path)
+          pure (either (\failure -> Left (Text.pack (show (failure :: IOException)))) Right read')
+      }
 
 main :: IO ()
-main = execParser programInfo
+main = do
+  environment <- systemEnvironment
+  arguments <- getArgs
+  run environment arguments >>= exitWith
+
+-- | Runs one command line and gives its exit code (CLI-07).
+run :: Environment -> [String] -> IO ExitCode
+run environment arguments = case execParserPure (prefs showHelpOnEmpty) programInfo arguments of
+  Success (Run format' command') -> guarded (exitCode <$> perform environment format' command')
+  Failure failure -> case renderFailure failure "dc09" of
+    (text, ExitSuccess) -> say environment (Text.pack text) >> pure ExitSuccess
+    (text, _) -> complain environment (Text.pack text) >> pure (exitCode Exit.Arguments)
+  CompletionInvoked completion -> do
+    script <- execCompletion completion "dc09"
+    say environment (Text.pack script)
+    pure ExitSuccess
+  where
+    guarded running =
+      running `catch` \failure -> case fromException failure of
+        Just async -> throwIO (async :: SomeAsyncException)
+        Nothing -> do
+          complain environment ("internal fault: " <> Text.pack (show (failure :: SomeException)))
+          pure (exitCode Exit.Internal)
+
+data Run = Run Format Command
+
+data Command
+  = Decode DecodeOptions
+  | Send SendOptions
+  | Listen ListenOptions
+  | CheckReceiver CheckOptions
+  | Probe ProbeOptions
+  | KeySet Text
+
+data DecodeOptions = DecodeOptions
+  { frameText :: Maybe String
+  , file :: Maybe FilePath
+  , hexadecimal :: Bool
+  , keyNames :: [Text]
+  , eventNames :: Maybe FilePath
+  }
+
+-- | Where to send and for whom.
+data Target = Target
+  { endpoint :: Endpoint
+  , protocol :: Protocol
+  , targetAccount :: HexNumber
+  , targetPrefix :: HexNumber
+  , targetReceiver :: Maybe HexNumber
+  }
+
+data SendOptions = SendOptions
+  { sendTarget :: Target
+  , sendKind :: Kind
+  , dataText :: Maybe String
+  , sendKey :: Maybe Text
+  , transmitter :: Transmitter.Settings
+  }
+
+data ListenOptions = ListenOptions
+  { port :: Int
+  , portKeyNames :: [Text]
+  , accountKeyNames :: [(HexNumber, Text)]
+  , plainAccounts :: [HexNumber]
+  , listenNames :: Maybe FilePath
+  }
+
+data CheckOptions = CheckOptions {checkTarget :: Target, checkKeys :: [Text], checkTimeout :: NominalDiffTime}
+
+data ProbeOptions = ProbeOptions {probeTarget :: Target, probeKey :: Maybe Text, probeTimeout :: NominalDiffTime}
 
 -- | Arguments, help text and version of the program (CLI-09).
-programInfo :: ParserInfo ()
+programInfo :: ParserInfo Run
 programInfo =
   info
-    (pure () <**> helper <**> simpleVersioner ("dc09 " <> showVersion version))
-    (fullDesc <> progDesc "Decode, send, receive and check SIA DC-09 frames")
+    (commands <**> helper <**> simpleVersioner ("dc09 " <> showVersion version))
+    (fullDesc <> progDesc "Decode, send, receive and check SIA DC-09 frames" <> footer exitCodes)
+  where
+    commands =
+      hsubparser
+        ( command
+            "decode"
+            (info (Run <$> formatOption <*> (Decode <$> decodeOptions)) (progDesc "Show the fields of one frame"))
+            <> command
+              "send"
+              ( info
+                  (Run <$> formatOption <*> (Send <$> sendOptions))
+                  (progDesc "Send an event or a supervision message as a transmitter")
+              )
+            <> command
+              "listen"
+              ( info
+                  (Run <$> formatOption <*> (Listen <$> listenOptions))
+                  (progDesc "Answer frames on TCP and UDP as a receiver")
+              )
+            <> command
+              "check"
+              ( info
+                  (Run <$> formatOption <*> (CheckReceiver <$> checkOptions))
+                  (progDesc "Run the cases of a receiver check")
+              )
+            <> command
+              "probe"
+              ( info
+                  (Run <$> formatOption <*> (Probe <$> probeOptions))
+                  (progDesc "Send one supervision message and print one line")
+              )
+            <> command "key" (info keyCommands (progDesc "Store keys in the macOS keychain"))
+        )
+    keyCommands =
+      hsubparser
+        ( command
+            "set"
+            ( info
+                ( Run Plain . KeySet
+                    <$> argument nameReader (metavar "NAME" <> help "Name of the key; security prompts for the key itself")
+                )
+                (progDesc "Store a key under a name")
+            )
+        )
+    exitCodes =
+      "Exit codes: 0 success; 1 internal fault; 2 wrong arguments or a port that cannot be opened; "
+        <> "3 a refused frame, a NAK, a DUH or a failed case; 4 no answer or no connection; 5 a key not found."
+
+formatOption :: Parser Format
+formatOption =
+  option
+    (wordReader formatNames)
+    (long "format" <> value Plain <> metavar "text|json" <> help "Print text, or one JSON object a line")
+
+decodeOptions :: Parser DecodeOptions
+decodeOptions =
+  DecodeOptions
+    <$> optional (argument str (metavar "FRAME" <> help "The frame; without it and --file, standard input"))
+    <*> optional (strOption (long "file" <> metavar "PATH" <> help "Read the frame from a file"))
+    <*> switch (long "hex" <> help "The frame is written as hexadecimal digits")
+    <*> many
+      ( option
+          nameReader
+          (long "key" <> metavar "NAME" <> help "Name of a key to decrypt with; may be repeated")
+      )
+    <*> eventsOption
+
+eventsOption :: Parser (Maybe FilePath)
+eventsOption =
+  optional
+    (strOption (long "events" <> metavar "PATH" <> help "A file of event codes and names (PAY-03)"))
+
+targetOptions :: Parser Target
+targetOptions =
+  Target
+    <$> argument
+      (eitherReader (either (Left . Text.unpack) Right . parseEndpoint))
+      (metavar "HOST:PORT" <> help "The receiver")
+    <*> option
+      (wordReader [("tcp", Tcp), ("udp", Udp)])
+      (long "protocol" <> value Tcp <> metavar "tcp|udp" <> help "TCP (default) or UDP")
+    <*> option
+      (hexReader 3 16)
+      (long "account" <> metavar "HEX" <> help "Account: 3 to 16 hexadecimal digits")
+    <*> option
+      (hexReader 1 6)
+      ( long "prefix"
+          <> value (prefix nakAddress)
+          <> metavar "HEX"
+          <> help "Account prefix: 1 to 6 hexadecimal digits; 0 by default"
+      )
+    <*> optional
+      ( option
+          (hexReader 1 6)
+          (long "receiver" <> metavar "HEX" <> help "Receiver number: 1 to 6 hexadecimal digits")
+      )
+
+sendOptions :: Parser SendOptions
+sendOptions =
+  SendOptions
+    <$> targetOptions
+    <*> option
+      (wordReader [("SIA-DCS", SiaDcs), ("ADM-CID", AdmCid), ("NULL", Null), ("XNM", Xnm)])
+      ( long "token"
+          <> value SiaDcs
+          <> metavar "SIA-DCS|ADM-CID|NULL|XNM"
+          <> help "The kind of message; a test report by default"
+      )
+    <*> optional
+      ( strOption
+          (long "data" <> metavar "TEXT" <> help "The data block; a test report (RP, 602) by default")
+      )
+    <*> optional
+      (option nameReader (long "key" <> metavar "NAME" <> help "Name of the key to encrypt with"))
+    <*> ( Transmitter.Settings
+            <$> option
+              (secondsReader 5 60)
+              ( long "timeout"
+                  <> value 20
+                  <> metavar "SECONDS"
+                  <> help "Wait for each answer: 5 to 60 s, 20 by default"
+              )
+            <*> option
+              (numberReader 1 10)
+              (long "attempts" <> value 3 <> metavar "N" <> help "Attempts of a message: 1 to 10, 3 by default")
+        )
+
+listenOptions :: Parser ListenOptions
+listenOptions =
+  ListenOptions
+    <$> argument (numberReader 1 65535) (metavar "PORT" <> help "The port on every IPv4 address")
+    <*> many
+      ( option
+          nameReader
+          (long "key" <> metavar "NAME" <> help "Name of a key for every account without keys of its own")
+      )
+    <*> many
+      ( option
+          accountKeyReader
+          (long "account-key" <> metavar "ACCOUNT=NAME" <> help "Name of a key of one account; may be repeated")
+      )
+    <*> many
+      ( option
+          (hexReader 3 16)
+          ( long "allow-plain"
+              <> metavar "ACCOUNT"
+              <> help "Acknowledge plain events of an account that has a key"
+          )
+      )
+    <*> eventsOption
+
+checkOptions :: Parser CheckOptions
+checkOptions =
+  CheckOptions
+    <$> targetOptions
+    <*> many
+      ( option
+          nameReader
+          (long "key" <> metavar "NAME" <> help "Name of a key of the account, one for each length to check")
+      )
+    <*> option
+      (secondsReader 1 60)
+      ( long "timeout"
+          <> value 5
+          <> metavar "SECONDS"
+          <> help "Wait for each answer: 1 to 60 s, 5 by default"
+      )
+
+probeOptions :: Parser ProbeOptions
+probeOptions =
+  ProbeOptions
+    <$> targetOptions
+    <*> optional (option nameReader (long "key" <> metavar "NAME" <> help "Name of the key: send *NULL"))
+    <*> option
+      (secondsReader 1 60)
+      ( long "timeout"
+          <> value 10
+          <> metavar "SECONDS"
+          <> help "Wait for the answer: 1 to 60 s, 10 by default"
+      )
+
+wordReader :: [(String, a)] -> ReadM a
+wordReader words' = eitherReader $ \given ->
+  maybe (Left ("one of " <> unwords (fmap fst words') <> " expected")) Right (lookup given words')
+
+hexReader :: Int -> Int -> ReadM HexNumber
+hexReader shortest longest = eitherReader $ \given ->
+  case makeHexNumber (Char8.pack given) of
+    Just number | length given >= shortest && length given <= longest -> Right number
+    _ -> Left (show shortest <> " to " <> show longest <> " hexadecimal digits expected")
+
+numberReader :: Int -> Int -> ReadM Int
+numberReader lowest highest = eitherReader $ \given -> case readMaybe given of
+  Just number | number >= lowest && number <= highest -> Right number
+  _ -> Left ("a whole number from " <> show lowest <> " to " <> show highest <> " expected")
+
+secondsReader :: Int -> Int -> ReadM NominalDiffTime
+secondsReader lowest highest = fromIntegral <$> numberReader lowest highest
+
+nameReader :: ReadM Text
+nameReader = eitherReader $ \given ->
+  if not (null given) && all (\c -> c `elem` ['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> "-_.") given
+    then Right (Text.pack given)
+    else Left "a key name of letters, digits, - _ and . expected"
+
+accountKeyReader :: ReadM (HexNumber, Text)
+accountKeyReader = eitherReader $ \given -> case break (== '=') given of
+  (number, '=' : name)
+    | Just account' <- makeHexNumber (Char8.pack number)
+    , length number >= 3 ->
+        Right (account', Text.pack name)
+  _ -> Left "ACCOUNT=NAME expected, such as 1234=panel"
+
+perform :: Environment -> Format -> Command -> IO Outcome
+perform environment format' = \case
+  Decode options -> decodeCommand environment format' options
+  Send options -> sendCommand environment format' options
+  Listen options -> listenCommand environment format' options
+  CheckReceiver options -> checkCommand environment format' options
+  Probe options -> probeCommand environment format' options
+  KeySet name -> do
+    stored <- storeKey (keys environment) name
+    either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) stored
+
+emit :: Environment -> Format -> Record -> IO ()
+emit environment format' = traverse_ (say environment) . render format'
+
+-- | Keys by name; the first missing or malformed one ends the command
+-- with code 5 (CLI-08).
+withKeys :: Environment -> [Text] -> ([Key] -> IO Outcome) -> IO Outcome
+withKeys environment names next = go names []
+  where
+    go [] found = next (reverse found)
+    go (name : rest) found =
+      findKey (keys environment) name >>= \case
+        Right key' -> go rest (key' : found)
+        Left (Missing why) -> complain environment why >> pure Exit.KeyMissing
+        Left (Malformed why) -> complain environment why >> pure Exit.KeyMissing
+
+withNames :: Environment -> Maybe FilePath -> (Maybe Names -> IO Outcome) -> IO Outcome
+withNames _ Nothing next = next Nothing
+withNames environment (Just path) next =
+  readInput environment path >>= \case
+    Left why -> complain environment (Text.pack path <> ": " <> why) >> pure Exit.Arguments
+    Right bytes ->
+      either
+        (\why -> complain environment (Text.pack path <> ": " <> why) >> pure Exit.Arguments)
+        (next . Just)
+        (readNames (decodeUtf8Lenient bytes))
+
+decodeCommand :: Environment -> Format -> DecodeOptions -> IO Outcome
+decodeCommand environment format' options = do
+  given <- case (frameText options, file options) of
+    (Just text, _) | all (<= '\255') text -> pure (Right (Char8.pack text))
+    (Just _, _) -> pure (Left "the frame has characters above 255; give it as hexadecimal digits with --hex")
+    (Nothing, path) -> readInput environment (fromMaybe "-" path)
+  case given >>= bytesOf of
+    Left why -> complain environment why >> pure Exit.Arguments
+    Right bytes -> withKeys environment (keyNames options) $ \keys' -> withNames environment (eventNames options) $ \names -> do
+      let decoded = decode (const keys') bytes
+      emit environment format' (Report.decodedRecord names decoded)
+      pure $ case decoded of
+        Left refusal
+          | field refusal == Field.Key -> Exit.KeyMissing
+          | otherwise -> Exit.Refused
+        Right result
+          | checksumReceived (envelope result) /= checksumComputed (envelope result) -> Exit.Refused
+          | otherwise -> Exit.Success
+  where
+    bytesOf raw
+      | hexadecimal options =
+          maybe (Left "hexadecimal digits expected") Right (decodeHex (Char8.filter (not . isSpace) raw))
+      | "\r\n" `ByteString.isSuffixOf` raw = Right (ByteString.dropEnd 1 raw)
+      | otherwise = Right raw
+
+-- | The frame a message starts from: a test report unless data is given.
+templateOf :: Target -> Kind -> Maybe String -> Frame
+templateOf target kind' given =
+  Frame (Token kind' False) address' (maybe defaultData Char8.pack given) [] Nothing
+  where
+    address' = Address supervisionSequence (targetReceiver target) (targetPrefix target) (targetAccount target)
+    accountText = "#" <> hexText (targetAccount target) <> "|"
+    defaultData = case kind' of
+      SiaDcs -> accountText <> "NRP"
+      AdmCid -> accountText <> "1602 00 000"
+      _ -> ""
+
+-- | Runs a transmitter over a link until the message ends; each frame sent
+-- and each answer, or its absence, go to the callbacks.
+transmit ::
+  Environment ->
+  Link ->
+  Transmitter.Settings ->
+  Message ->
+  (Int -> ByteString -> IO ()) ->
+  (Maybe ByteString -> IO ()) ->
+  IO (Either Failure Decoded)
+transmit environment link settings message' onSent onAnswer = feed initialState (NewMessage message') 0 0
+  where
+    feed state input attempt' deadline = do
+      clock <- now environment
+      random <- randomBytes environment 16
+      let (state', actions) = step settings clock random state input
+      case actions of
+        Transmit bytes : _ -> do
+          onSent (attempt' + 1) bytes
+          sendBytes link bytes >>= \case
+            Left _ -> onAnswer Nothing >> feed state' Timeout (attempt' + 1) deadline
+            Right () -> wait state' (attempt' + 1) . (+ realToFrac (Transmitter.timeout settings)) =<< getMonotonicTime
+        Succeeded decoded : _ -> pure (Right decoded)
+        Failed failure : _ -> pure (Left failure)
+        -- An answer to another frame: wait out the same timeout.
+        [] -> wait state' attempt' deadline
+    wait state attempt' deadline = do
+      left <- (deadline -) <$> getMonotonicTime
+      got <- if left > 0 then receiveFrame link (realToFrac left) else pure Quiet
+      case got of
+        Got bytes -> onAnswer (Just bytes) >> feed state (Answer bytes) attempt' deadline
+        _ -> onAnswer Nothing >> feed state Timeout attempt' deadline
+
+failureOutcome :: Failure -> (Outcome, Text)
+failureOutcome = \case
+  NoAnswer -> (Exit.Silence, "no answer after the last attempt")
+  Unable _ -> (Exit.Refused, "the receiver answered DUH")
+  Negative -> (Exit.Refused, "the receiver answered NAK to the last attempt")
+  Unwritable refusal -> (Exit.Arguments, "the message cannot be written as a frame: " <> Text.pack (show refusal))
+  Busy -> (Exit.Internal, "a message is already in flight")
+
+withLink :: Environment -> Format -> Target -> (Link -> IO Outcome) -> IO Outcome
+withLink environment format' target next =
+  openLink (protocol target) (endpoint target) >>= \case
+    Left why -> emit environment format' (Report.problemRecord why) >> pure Exit.Silence
+    Right link -> next link `finally` closeLink link
+
+sendCommand :: Environment -> Format -> SendOptions -> IO Outcome
+sendCommand environment format' options =
+  withKeys environment (foldMap pure (sendKey options)) $ \keys' ->
+    withLink environment format' (sendTarget options) $ \link -> do
+      let template' = templateOf (sendTarget options) (sendKind options) (dataText options)
+          message' = Message template' {token = (token template') {encrypted = not (null keys')}} (safeFirst keys')
+      result <-
+        transmit
+          environment
+          link
+          (transmitter options)
+          message'
+          (\attempt' bytes -> emit environment format' (Report.sentRecord keys' attempt' bytes))
+          (emit environment format' . Report.answerRecord keys')
+      case result of
+        Right decoded ->
+          emit environment format' (Report.resultRecord True (describeFrame (frame decoded)))
+            >> pure Exit.Success
+        Left failure -> do
+          let (outcome', why) = failureOutcome failure
+          emit environment format' (Report.resultRecord False why)
+          pure outcome'
+
+safeFirst :: [a] -> Maybe a
+safeFirst = \case
+  first : _ -> Just first
+  [] -> Nothing
+
+listenCommand :: Environment -> Format -> ListenOptions -> IO Outcome
+listenCommand environment format' options =
+  withKeys environment (portKeyNames options) $ \portKeys' ->
+    withKeys environment (fmap snd (accountKeyNames options)) $ \accountKeys' ->
+      withNames environment (listenNames options) $ \names -> do
+        let settings =
+              defaultSettings
+                { Receiver.portKeys = portKeys'
+                , Receiver.accountKeys =
+                    Map.fromListWith (flip (<>)) (zip (fmap fst (accountKeyNames options)) (fmap pure accountKeys'))
+                , Receiver.plainAccounts = Set.fromList (plainAccounts options)
+                }
+            handler protocol' peer bytes = do
+              clock <- now environment
+              random <- randomBytes environment 16
+              let reception = receive settings clock random bytes
+              emit environment format' (Report.heardRecord protocol' peer names reception)
+              pure (snd <$> answer reception)
+        served <-
+          serve (port options) 60 (emit environment format' (Report.listeningRecord (port options))) handler
+        either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) served
+
+checkCommand :: Environment -> Format -> CheckOptions -> IO Outcome
+checkCommand environment format' options =
+  withKeys environment (checkKeys options) $ \keys' -> do
+    let target = checkTarget options
+        context =
+          Context (protocol target) (targetAccount target) (targetPrefix target) (targetReceiver target) keys'
+        Endpoint host' port' = endpoint target
+    emit environment format' (Report.checkHeader (Text.pack (host' <> ":" <> port')) context)
+    withLink environment format' target $ \link -> do
+      offset <- newIORef (0 :: NominalDiffTime)
+      let awaitAnswer =
+            receiveFrame link (checkTimeout options) >>= \case
+              Got bytes -> pure (Just bytes)
+              _ -> pure Nothing
+          exchange estimate' bytes got =
+            let wanted = expect context estimate' bytes in Exchange bytes wanted got (judge context wanted got)
+          runStep step' = do
+            clock <- now environment
+            shift <- readIORef offset
+            random <- randomBytes environment 96
+            let estimate' = addUTCTime shift clock
+                frames = build step' (Moment estimate' random)
+            case shape step' of
+              Separately ->
+                traverse
+                  (\bytes -> (sendBytes link bytes >> awaitAnswer >>= learn step') <&> exchange estimate' bytes)
+                  frames
+              Together -> do
+                _ <- sendBytes link (mconcat frames)
+                answers <- traverse (const awaitAnswer) frames
+                pure (zipWith (exchange estimate') frames answers)
+              Split -> traverse (\bytes -> (splitSend bytes >> awaitAnswer) <&> exchange estimate' bytes) frames
+          splitSend bytes = do
+            let (first, second) = ByteString.splitAt (ByteString.length bytes `div` 2) bytes
+            _ <- sendBytes link first
+            threadDelay 1000000
+            sendBytes link second
+          learn step' got = do
+            clock <- now environment
+            when (learnsClock step') $
+              traverse_ (\time -> writeIORef offset (diffUTCTime time clock)) (got >>= receiverClock)
+            pure got
+          acknowledgedAfter = do
+            clock <- now environment
+            shift <- readIORef offset
+            let bytes = supervisionFrame context
+            _ <- sendBytes link bytes
+            got <- awaitAnswer
+            pure (judge context (expect context (addUTCTime shift clock) bytes) got == Right ())
+          runCase case' = case plan case' of
+            NotRun why -> finish case' [] (NotRunBecause why)
+            Steps steps -> do
+              exchanges <- concat <$> traverse runStep steps
+              acknowledged <- acknowledgedAfter
+              finish case' exchanges (verdict (judged case') exchanges acknowledged)
+          finish case' exchanges verdict' = emit environment format' (Report.caseRecord context case' exchanges verdict') >> pure verdict'
+      verdicts <- traverse runCase (cases context)
+      emit environment format' (Report.checkSummary verdicts)
+      pure (if any failed verdicts then Exit.Refused else Exit.Success)
+  where
+    failed = \case
+      Check.Failed _ -> True
+      _ -> False
+
+probeCommand :: Environment -> Format -> ProbeOptions -> IO Outcome
+probeCommand environment format' options =
+  withKeys environment (foldMap pure (probeKey options)) $ \keys' -> do
+    start <- getMonotonicTime
+    let elapsed = (\finish -> round ((finish - start) * 1000)) <$> getMonotonicTime
+        target = probeTarget options
+    opened <- openLink (protocol target) (endpoint target)
+    case opened of
+      Left why -> elapsed >>= emit environment format' . Report.probeRecord False why >> pure Exit.Silence
+      Right link -> flip finally (closeLink link) $ do
+        lastAnswer <- newIORef Nothing
+        let template' = templateOf target Null Nothing
+            message' = Message template' {token = (token template') {encrypted = not (null keys')}} (safeFirst keys')
+        result <-
+          transmit
+            environment
+            link
+            (Transmitter.Settings (probeTimeout options) 1)
+            message'
+            (\_ _ -> pure ())
+            (traverse_ (writeIORef lastAnswer . Just))
+        answered <- readIORef lastAnswer
+        milliseconds <- elapsed
+        let answerText = maybe "no answer" (describeBytes keys') answered
+        case result of
+          Right _ -> emit environment format' (Report.probeRecord True answerText milliseconds) >> pure Exit.Success
+          Left failure -> do
+            let (outcome', why) = failureOutcome failure
+            emit environment format' (Report.probeRecord False (answerText <> ", " <> why) milliseconds)
+            pure outcome'

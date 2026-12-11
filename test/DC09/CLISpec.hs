@@ -16,7 +16,7 @@ spec =
           let (text, code) = renderFailure failure "dc09"
           code `shouldBe` ExitSuccess
           stripPrefix "dc09 " text `shouldSatisfy` maybe False isVersion
-        Success () -> expectationFailure "--version was parsed as a run"
+        Success _ -> expectationFailure "--version was parsed as a run"
         CompletionInvoked _ -> expectationFailure "--version started completion"
   where
     isVersion number = not (null number) && all (\c -> isDigit c || c == '.') number

@@ -32,11 +32,14 @@ library
     DC09.Cipher
     DC09.CLI
     DC09.Event
+    DC09.ExitCodes
     DC09.Frame
     DC09.Hex
     DC09.Keychain
+    DC09.Network
     DC09.Receiver
     DC09.Refusal
+    DC09.Report
     DC09.Stream
     DC09.Timestamp
     DC09.Transmitter
@@ -46,11 +49,13 @@ library
   other-modules: Paths_dc09
   autogen-modules: Paths_dc09
   build-depends:
+    aeson >=2.3 && <2.4,
     base >=4.20 && <4.21,
     bytestring >=0.12 && <0.13,
     containers >=0.7 && <0.8,
     crypton >=1.1 && <1.2,
     megaparsec >=9.7 && <9.9,
+    network >=3.2.9 && <3.3,
     optparse-applicative >=0.19 && <0.20,
     text >=2.1 && <2.2,
     time >=1.12 && <1.13,
@@ -59,7 +64,11 @@ library
 executable dc09
   import: warnings
   hs-source-dirs: app
-  ghc-options: -hiedir=.hie/program
+  -- listen answers every connection in a thread of its own.
+  ghc-options:
+    -hiedir=.hie/program
+    -threaded
+
   main-is: Main.hs
   build-depends:
     base,
@@ -95,3 +104,22 @@ test-suite spec
     QuickCheck >=2.18 && <2.19,
     text,
     time,
+
+-- The program on sockets of this machine (CONTRIBUTING.md).
+test-suite integration
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  ghc-options:
+    -hiedir=.hie/integration
+    -threaded
+
+  main-is: Integration.hs
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    containers,
+    dc09,
+    hspec,
+    text,
