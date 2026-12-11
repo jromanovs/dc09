@@ -22,7 +22,7 @@ import Data.Text.Encoding (decodeUtf8Lenient)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.Info (os)
-import System.Process.Typed (proc, readProcessStdout, runProcess)
+import System.Process.Typed (proc, readProcess, runProcess)
 
 -- | Where the program finds and stores keys by name.
 data Keys = Keys
@@ -54,7 +54,10 @@ systemKeys = keychainKeys platform security lookupEnv
     platform = if os == "darwin" then MacOS else OtherSystem
     security =
       Security
-        { capture = fmap (fmap Lazy.toStrict) . readProcessStdout . proc "security"
+        { -- What security says on standard error, such as that an item is
+          -- not in the keychain, is left out: the missing key has its own
+          -- message, which names both places.
+          capture = fmap (\(code, output, _) -> (code, Lazy.toStrict output)) . readProcess . proc "security"
         , prompt = runProcess . proc "security"
         }
 
