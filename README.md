@@ -49,6 +49,24 @@ from three modules only (decision 0003).
   Association; this repository refers to its sections by number and holds
   no text, tables or examples from it.
 
+## Build and checks
+
+GHC 9.10.3 and cabal 3.16.1.0:
+
+```sh
+cabal build all
+cabal run dc09 -- --help
+make all          # every check of CONTRIBUTING.md
+make help         # the targets
+```
+
+The versions of the check tools are those in `.github/workflows/ci.yml`.
+In a new clone, enable the checks before each record once:
+
+```sh
+git config core.hooksPath .githooks
+```
+
 ## Documents
 
 - [Specification](docs/SPECIFICATION.md): functional requirements with
