@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The cases of @check@ (SPECIFICATION.md, section 10). A case is a plan
@@ -20,6 +21,7 @@ module DC09.Check
   , receiverClock
   , supervisionFrame
   , describeFrame
+  , describeBytes
   ) where
 
 import DC09.Checksum (checksum)
@@ -27,6 +29,7 @@ import DC09.Cipher (Key, keyLength, makeKey)
 import DC09.Frame
   ( Address (..)
   , Decoded (..)
+  , Envelope (..)
   , ExtendedBlock (..)
   , Frame (..)
   , HexNumber
@@ -38,6 +41,8 @@ import DC09.Frame
   , hexText
   , makeHexNumber
   , makeSequence
+  , readAddress
+  , readEnvelope
   , seal
   , sequenceNumber
   , supervisionSequence
@@ -48,12 +53,13 @@ import DC09.Hex (showHex)
 import DC09.Receiver (Reception (answer), Settings (..), defaultSettings, receive)
 import DC09.Refusal (Refusal (..), describeRefusal)
 import DC09.Refusal qualified as Field
+import DC09.Stream (splitFrames)
 import DC09.Timestamp (timestampTime, toTimestamp)
 import DC09.Transport (Protocol (..))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
-import Data.Either (fromRight, lefts)
+import Data.Either (fromLeft, fromRight, lefts)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
@@ -110,7 +116,7 @@ data Exchange = Exchange
   { sent :: ByteString
   , expected :: Maybe Frame
   , received :: Maybe ByteString
-  , outcome :: Either Text ()
+  , difference :: Either Text ()
   }
 
 data Verdict = Passed | Failed Text | Reported Text | NotRunBecause Text
@@ -297,7 +303,16 @@ model context =
 
 -- | The answer the receiver function gives to a frame at the given time.
 expect :: Context -> UTCTime -> ByteString -> Maybe Frame
-expect context clock bytes = fst <$> answer (receive (model context) clock (ByteString.replicate 16 0) bytes)
+expect context clock bytes =
+  fst
+    <$> answer (receive (model context) clock (ByteString.replicate 16 0) (received' (protocol context)))
+  where
+    -- Over TCP the receiver cuts the stream into frames first (RCV-11).
+    received' = \case
+      Tcp -> case splitFrames bytes of
+        (first : _, _) -> first
+        ([], _) -> bytes
+      Udp -> bytes
 
 -- | Compares an answer received with the answer expected: the token, the
 -- sequence, the receiver number, the prefix and the account; for an
@@ -309,9 +324,8 @@ judge context wanted got = case (wanted, got) of
   (Nothing, Just bytes) -> Left ("no answer expected, " <> describeBytes (keys context) bytes <> " received")
   (Just frame', Nothing) -> Left (describeFrame frame' <> " expected, no answer received")
   (Just frame', Just bytes) -> case decode (const (keys context)) bytes of
-    Left refusal ->
-      Left
-        (describeFrame frame' <> " expected, an answer that cannot be read: " <> describeRefusal refusal)
+    Left _ ->
+      Left (describeFrame frame' <> " expected, " <> describeBytes (keys context) bytes <> " received")
     Right decoded
       | token (frame decoded) /= token frame' || address (frame decoded) /= address frame' ->
           Left (describeFrame frame' <> " expected, " <> describeFrame (frame decoded) <> " received")
@@ -325,11 +339,13 @@ verdict :: Bool -> [Exchange] -> Bool -> Verdict
 verdict judged' exchanges acknowledged
   | not acknowledged = Failed "the receiver did not acknowledge NULL after the case"
   | not judged' = Reported (Text.intercalate "; " (fmap happened exchanges))
-  | otherwise = case lefts (fmap outcome exchanges) of
+  | otherwise = case lefts (fmap difference exchanges) of
       [] -> Passed
       why : _ -> Failed why
   where
-    happened = maybe "no answer" (describeBytes []) . received
+    -- An answer that agrees is named by the frame expected, which the
+    -- keys of the case have read; one that does not, by the difference.
+    happened exchange = fromLeft (maybe "no answer" describeFrame (expected exchange)) (difference exchange)
 
 -- | The time of the receiver in a negative acknowledgement (CHK-11).
 receiverClock :: ByteString -> Maybe UTCTime
@@ -356,21 +372,32 @@ supervisionFrame context =
 
 -- | Token, sequence, receiver number, prefix and account in one line.
 describeFrame :: Frame -> Text
-describeFrame frame' =
-  let Address sequence' receiver prefix' account' = address frame'
-   in decodeLatin1 (tokenName (token frame'))
-        <> " "
-        <> Text.justifyRight 4 '0' (Text.pack (show (sequenceNumber sequence')))
-        <> maybe "" ((" R" <>) . decodeLatin1 . hexText) receiver
-        <> " L"
-        <> decodeLatin1 (hexText prefix')
-        <> " #"
-        <> decodeLatin1 (hexText account')
+describeFrame frame' = decodeLatin1 (tokenName (token frame')) <> " " <> describeAddress (address frame')
 
--- | An answer received, in words.
+describeAddress :: Address -> Text
+describeAddress (Address sequence' receiver prefix' account') =
+  Text.justifyRight 4 '0' (Text.pack (show (sequenceNumber sequence')))
+    <> maybe "" ((" R" <>) . decodeLatin1 . hexText) receiver
+    <> " L"
+    <> decodeLatin1 (hexText prefix')
+    <> " #"
+    <> decodeLatin1 (hexText account')
+
+-- | Bytes of a frame in words, read with the keys given. The header of an
+-- encrypted frame is plain, so it is shown even when no key reads it.
 describeBytes :: [Key] -> ByteString -> Text
 describeBytes keys' bytes = case decode (const keys') bytes of
   Right decoded -> describeFrame (frame decoded)
   Left refusal
-    | field refusal `elem` [Field.Decryption, Field.Key] -> "an encrypted answer"
-    | otherwise -> "an answer that cannot be read (" <> describeRefusal refusal <> ")"
+    | field refusal `elem` [Field.Decryption, Field.Key]
+    , Right envelope' <- readEnvelope bytes
+    , Just address' <- readAddress envelope' ->
+        decodeLatin1 (ByteString.takeWhile (/= 0x22) (ByteString.drop 1 (counted envelope')))
+          <> " "
+          <> describeAddress address'
+          <> ", not decrypted"
+    | otherwise ->
+        Text.pack (show (ByteString.length bytes))
+          <> " bytes that are not a frame ("
+          <> describeRefusal refusal
+          <> ")"

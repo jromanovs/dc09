@@ -107,6 +107,9 @@ spec = do
       fmap (fmap (ByteString.any (> 127))) (sentBytes "CHK-13") `shouldBe` [[True]]
     it "CHK-14 ends a frame with a carriage return and a line feed" $
       fmap (fmap (ByteString.isSuffixOf "\r\n")) (sentBytes "CHK-14") `shouldBe` [[True]]
+    it
+      "CHK-14 over TCP expects the answer to the frame the carriage return ends, as a listener cuts the stream"
+      $ answers "CHK-14" `shouldBe` [[Just (Ack, False, 14)]]
     it "CHK-15 sends a length field that disagrees with the content" $
       fmap
         (fmap (either (const False) (\e -> lengthReceived e /= ByteString.length (counted e)) . readEnvelope))
@@ -165,6 +168,12 @@ spec = do
         `shouldSatisfy` \case
           (Reported _, Failed _) -> True
           _ -> False
+    it
+      "a reported case names an answer that agrees with the receiver function by the frame expected, and otherwise the difference"
+      $ ( verdict False [Exchange "" (Just (ack 1)) (Just "") (Right ())] True
+        , verdict False [Exchange "" Nothing (Just "") (Left "no answer expected, DUH received")] True
+        )
+        `shouldBe` (Reported "ACK 0001 L0 #1234", Reported "no answer expected, DUH received")
   where
     context = Context Tcp (hexNumber "1234") (hexNumber "0") Nothing [testKey, key 24, key 32]
     key size = fromMaybe testKey (makeKey (ByteString.replicate size 7))
