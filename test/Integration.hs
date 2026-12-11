@@ -202,13 +202,16 @@ spec = do
         "- **FRM-01** a frame\n- **FRM-02** another\n"
         ["  it \"FRM-01 reads\" $ pure ()", "-- FRM-02 in a comment"]
         `shouldBe` ["FRM-02"]
+    it "finds identifiers of two and of three letters, as TX-01 and CHK-01" $
+      identifiers "- **TX-01** an attempt\n- **CHK-01** a case\n- **bold** text\n"
+        `shouldBe` ["TX-01", "CHK-01"]
     it "every requirement of SPECIFICATION.md is named by a test (nfr.md, Functional suitability)" $ do
       system <- systemEnvironment
       let readText path = either (const "") decodeLatin1 <$> readInput system path
       specification <- readText "docs/SPECIFICATION.md"
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
-      (length (identifiers specification) > 60, untested specification sources) `shouldBe` (True, [])
+      (length (identifiers specification), untested specification sources) `shouldBe` (69, [])
   describe "no receiver" $
     it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
       port <- freePort
@@ -270,10 +273,11 @@ identifiers specification =
   [ identifier'
   | piece <- drop 1 (Text.splitOn "**" specification)
   , let identifier' = Text.takeWhile (/= '*') piece
-  , Text.compareLength identifier' 6 == EQ
-  , Text.all isUpper (Text.take 3 identifier')
-  , Text.take 1 (Text.drop 3 identifier') == "-"
-  , Text.all isDigit (Text.drop 4 identifier')
+  , (letters, number) <- [Text.breakOn "-" identifier']
+  , Text.compareLength letters 2 /= LT && Text.compareLength letters 3 /= GT
+  , Text.all isUpper letters
+  , Text.compareLength number 3 == EQ
+  , Text.all isDigit (Text.drop 1 number)
   ]
 
 -- | Identifiers no line with a string literal names: a test description.
