@@ -83,14 +83,21 @@ From "Clean Code", chapters 2 to 4, 7, 8, 12 and 17, applied to Haskell:
 This is the one list of the checks; other documents refer to it. `make
 all` runs, in this order:
 
-1. formatting: `fourmolu`, `cabal-gild`;
-2. `hlint`, with the module and function restrictions of nfr.md;
-3. the build with `-Werror`;
-4. `weeder`, `stan`;
-5. the unit and integration tests with coverage, and `diff-cover`;
-6. `doctest`;
-7. `jscpd`;
-8. `cabal-audit`.
+1. text: trailing whitespace, final newline, mail addresses, characters
+   outside the keyboard, forbidden words, Markdown by `prettier`, table
+   width (`scripts/check-text`);
+2. formatting: `fourmolu`, `cabal-gild`;
+3. `hlint`, with the module and function restrictions of nfr.md;
+4. the build with `-Werror`;
+5. `weeder`, `stan`;
+6. the unit and integration tests with coverage (`hpc-codecov` turns the
+   HPC report into `lcov.info`), and `diff-cover`;
+7. `doctest`;
+8. `jscpd`;
+9. `cabal-audit`.
+
+Before every record the hook `.githooks/pre-commit` runs the text check on
+the staged files and `make format-check lint build test`.
 
 CI runs `make all` on Linux, and the build and the tests on macOS and
 Windows (decision 0008). A check is trusted only after it was seen to fail
