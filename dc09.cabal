@@ -24,20 +24,38 @@ common warnings
 library
   import: warnings
   hs-source-dirs: src
-  exposed-modules: DC09.Checksum
+  exposed-modules:
+    DC09.CLI
+    DC09.Checksum
+
+  other-modules: Paths_dc09
+  autogen-modules: Paths_dc09
   build-depends:
     base >=4.20 && <4.21,
     bytestring >=0.12 && <0.13,
+    optparse-applicative >=0.19 && <0.20,
+
+executable dc09
+  import: warnings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    base,
+    dc09,
 
 test-suite spec
   import: warnings
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Spec.hs
-  other-modules: DC09.ChecksumSpec
+  other-modules:
+    DC09.CLISpec
+    DC09.ChecksumSpec
+
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
     base,
     bytestring,
     dc09,
     hspec >=2.11 && <2.12,
+    optparse-applicative,
