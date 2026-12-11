@@ -41,9 +41,9 @@ characteristics of ISO/IEC 25010:2011.
   `audit-exceptions.txt` accepts, each with its reason. Check:
   `scripts/audit`, which runs `cabal-audit` in CI.
 - The pad comes from a cryptographic random source (ENC-02). Check: the
-  random source and the clock may be imported only by the command-line
-  module, a restriction in `.hlint.yaml`; and the test of ENC-02 that two
-  frames differ.
+  random source may be imported, and `getCurrentTime` called, only by the
+  command-line module, restrictions in `.hlint.yaml`; and the test of
+  ENC-02 that two frames differ.
 
 ## Compatibility
 
@@ -72,13 +72,14 @@ characteristics of ISO/IEC 25010:2011.
 - At least 85 % of the changed lines are covered by tests. Check:
   `diff-cover` on the HPC report.
 - Input and output stay in the three modules of decision 0003. Check:
-  `.hlint.yaml` restricts the network, process, clock and random modules
-  to them, and bans the input and output functions of the Prelude
+  `.hlint.yaml` restricts the network, process, environment and random
+  modules to them, allows `getCurrentTime` only in the command-line
+  module, and bans the input and output functions of the Prelude
   (`putStrLn`, `print`, `readFile`, `getLine`) and `unsafePerformIO`
   elsewhere.
 
 ## Usability
 
 - Every command and option has help text, and every refusal names the
-  field or the argument and the expected form (FRM-01, CLI-09). Check:
-  tests of the messages.
+  field or the argument, its position and the reason (FRM-01, CLI-09).
+  Check: tests of the messages.
