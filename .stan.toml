@@ -1,0 +1,32 @@
+# Inspections of stan switched off, each with its reason. stan reads this
+# file from the folder it runs in; `make static` runs it here.
+
+# A `_` in a case means "every other value gets the same answer". In dc09 it
+# stands after guards that may fail (on Maybe, Either, tuples and lists of
+# base), and on token kinds and receptions where the protocol gives one
+# answer to all the rest: the data of a token other than SIA-DCS and ADM-CID
+# is shown as it is, an answer the transmitter does not wait for is ignored.
+# Listing every constructor would repeat the same answer once for each.
+[[check]]
+  id = "STAN-0213"
+  scope = "all"
+  type = "Exclude"
+
+# Tests compare several results in one expectation on a tuple, so that a
+# failure prints all of them at once.
+[[check]]
+  directory = "test/"
+  id = "STAN-0302"
+  type = "Exclude"
+
+# reverse and length warn about infinite lists. Tests apply them to lists
+# they build from a few values; the library does not use them on lists.
+[[check]]
+  directory = "test/"
+  id = "STAN-0101"
+  type = "Exclude"
+
+[[check]]
+  directory = "test/"
+  id = "STAN-0103"
+  type = "Exclude"

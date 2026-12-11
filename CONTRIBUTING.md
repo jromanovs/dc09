@@ -89,7 +89,8 @@ all` runs, in this order:
 2. formatting: `fourmolu`, `cabal-gild`;
 3. `hlint`, with the module and function restrictions of nfr.md;
 4. the build with `-Werror`;
-5. `weeder`, `stan`;
+5. `weeder`; `stan`, but for the inspections `.stan.toml` switches off,
+   each with its reason;
 6. the unit and integration tests with coverage (`hpc-codecov` turns the
    HPC report into `lcov.info`), and `diff-cover`;
 7. `doctest`;

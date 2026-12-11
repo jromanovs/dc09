@@ -23,6 +23,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isDigit, isUpper)
+import Data.Foldable (toList)
 import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map qualified as Map
@@ -230,10 +231,13 @@ spec = do
       finish <- getMonotonicTime
       let cases' =
             [fields | Just (Object fields) <- fmap (decodeStrict . encodeUtf8) out, KeyMap.member "case" fields]
-          awaited fields = case (KeyMap.lookup "exchanges" fields, KeyMap.lookup "verdict" fields) of
-            (Just (Array exchanges), Just (String verdict')) | verdict' /= "not run" -> length exchanges + 1
-            _ -> 0
-          bound = fromIntegral (sum (fmap awaited cases')) + 1 :: Double
+          runs =
+            [ exchanges
+            | fields <- cases'
+            , KeyMap.lookup "verdict" fields /= Just (String "not run")
+            , Just (Array exchanges) <- [KeyMap.lookup "exchanges" fields]
+            ]
+          bound = fromIntegral (length (foldMap toList runs) + length runs) + 1 :: Double
       pure (code, finish - start, bound, out)
     local port = "127.0.0.1:" <> show port
     checkArguments port protocol =
