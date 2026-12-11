@@ -46,11 +46,14 @@ jobs:
             stan-0.2.1.0 doctest-0.25.0 hpc-codecov-0.6.4.1
           pipx install diff-cover==10.5.1
           npm install --global prettier@3.8.3 jscpd@5.4.3
-          # cabal-audit publishes only a nightly build; the Hackage package
-          # of that name is another tool.
-          curl -fsSL -o "$HOME/.local/bin/cabal-audit" \
-            https://github.com/MangoIV/cabal-audit/releases/download/nightly/cabal-audit
-          chmod +x "$HOME/.local/bin/cabal-audit"
+          # cabal-audit is built from its source at a fixed commit: it
+          # publishes only a nightly binary, and the Hackage package of that
+          # name is another tool.
+          git clone --quiet https://github.com/MangoIV/cabal-audit.git "$RUNNER_TEMP/cabal-audit"
+          git -C "$RUNNER_TEMP/cabal-audit" checkout --quiet 075deb5dff271725276cc928642b377694ec6ea0
+          cd "$RUNNER_TEMP/cabal-audit"
+          cabal install exe:cabal-audit --install-method=copy \
+            --installdir="$HOME/.local/bin" --overwrite-policy=always
 
       - name: make all
         run: make all COMPARE_BRANCH=origin/${{ github.base_ref || 'main' }}
