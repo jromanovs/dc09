@@ -22,6 +22,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
+import Data.Char (isDigit, isUpper)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
@@ -167,6 +168,19 @@ spec = do
       stored `shouldBe` ExitSuccess
       arguments `shouldSatisfy` any ("add-generic-password -s dc09 -a k128 -U -w" `Text.isSuffixOf`)
       fmap (`Text.isInfixOf` everything) secrets `shouldBe` fmap (const False) secrets
+  describe "requirements" $ do
+    it "finds an identifier of SPECIFICATION.md that no test description names" $
+      untested
+        "- **FRM-01** a frame\n- **FRM-02** another\n"
+        ["  it \"FRM-01 reads\" $ pure ()", "-- FRM-02 in a comment"]
+        `shouldBe` ["FRM-02"]
+    it "every requirement of SPECIFICATION.md is named by a test (nfr.md, Functional suitability)" $ do
+      system <- systemEnvironment
+      let readText path = either (const "") decodeLatin1 <$> readInput system path
+      specification <- readText "docs/SPECIFICATION.md"
+      package <- readText "dc09.cabal"
+      sources <- traverse readText ("test/Integration.hs" : testFiles package)
+      (length (identifiers specification) > 60, untested specification sources) `shouldBe` (True, [])
   describe "no receiver" $
     it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
       port <- freePort
@@ -200,6 +214,37 @@ spec = do
     isAnswer = \case
       Got bytes -> "ACK" `ByteString.isInfixOf` bytes
       _ -> False
+
+-- | The identifiers of requirements, written in bold where they are set.
+identifiers :: Text -> [Text]
+identifiers specification =
+  [ identifier'
+  | piece <- drop 1 (Text.splitOn "**" specification)
+  , let identifier' = Text.takeWhile (/= '*') piece
+  , Text.length identifier' == 6
+  , Text.all isUpper (Text.take 3 identifier')
+  , Text.take 1 (Text.drop 3 identifier') == "-"
+  , Text.all isDigit (Text.drop 4 identifier')
+  ]
+
+-- | Identifiers no line with a string literal names: a test description.
+untested :: Text -> [Text] -> [Text]
+untested specification sources =
+  [ identifier'
+  | identifier' <- identifiers specification
+  , not (any (any (named identifier') . Text.lines) sources)
+  ]
+  where
+    named identifier' line = "\"" `Text.isInfixOf` line && identifier' `Text.isInfixOf` Text.dropWhile (/= '"') line
+
+-- | The test modules the package lists, as paths.
+testFiles :: Text -> [FilePath]
+testFiles package =
+  [ "test/" <> Text.unpack (Text.replace "." "/" word) <> ".hs"
+  | word <- Text.words package
+  , "DC09." `Text.isPrefixOf` word
+  , "Spec" `Text.isSuffixOf` word || word == "DC09.Generators"
+  ]
 
 -- | A listener on a free port with the keys of 'keyring' for the account
 -- 1234, plain events allowed for it; its output is collected.
