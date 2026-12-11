@@ -2,3 +2,7 @@ dist-newstyle/
 .hie/
 *.tix
 lcov.info
+.stack-work/
+*.hi
+*.o
+.ghc.environment.*
