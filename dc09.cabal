@@ -27,6 +27,7 @@ library
   -- overwrite each other's .hie file, and weeder would miss a root.
   ghc-options: -hiedir=.hie/library
   exposed-modules:
+    DC09.Check
     DC09.Checksum
     DC09.Cipher
     DC09.CLI
@@ -39,6 +40,7 @@ library
     DC09.Stream
     DC09.Timestamp
     DC09.Transmitter
+    DC09.Transport
     DC09.Windows1252
 
   other-modules: Paths_dc09
@@ -70,6 +72,7 @@ test-suite spec
   ghc-options: -hiedir=.hie/spec
   main-is: Spec.hs
   other-modules:
+    DC09.CheckSpec
     DC09.ChecksumSpec
     DC09.CipherSpec
     DC09.CLISpec
