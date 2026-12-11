@@ -1,0 +1,5 @@
+# Advisories the audit check accepts, one per line: the id, then why.
+# scripts/audit fails on any other advisory, and on a line here whose
+# advisory is no longer reported.
+
+HSEC-2023-0007 Numeric.readFloat in base, no fixed version of base: dc09 reads no floating-point numbers, and .hlint.yaml bans readFloat and read.

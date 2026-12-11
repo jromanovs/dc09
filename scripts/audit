@@ -1,0 +1,46 @@
+#!/bin/sh
+# Fails on every advisory cabal-audit reports for the build plan, except
+# those accepted in audit-exceptions.txt, and on an accepted advisory that is
+# no longer reported, so that its line is removed.
+#
+# Usage: scripts/audit [REPORT [EXCEPTIONS]]
+# Without REPORT it runs cabal-audit; the tests pass a saved JSON report.
+set -eu
+
+exceptions=${2:-audit-exceptions.txt}
+if [ $# -ge 1 ]; then
+  report=$(cat "$1")
+else
+  report=$(cabal-audit --json --no-colour)
+fi
+
+# One line per advisory: the id, then the package, its version and summary.
+found=$(printf '%s\n' "$report" | jq -r '
+  to_entries[]
+  | .key as $package
+  | .value.version as $version
+  | .value.advisories[]
+  | "\(.id) \($package)-\($version): \(.summary)"' 2> /dev/null) || {
+  echo "The report is not a cabal-audit JSON report."
+  exit 1
+}
+accepted=$(grep -v -e '^#' -e '^[[:space:]]*$' "$exceptions" | cut -d ' ' -f 1)
+
+status=0
+for id in $(printf '%s\n' "$found" | cut -d ' ' -f 1 | sort -u); do
+  if ! printf '%s\n' "$accepted" | grep -qx -- "$id"; then
+    printf '%s\n' "$found" | grep -- "^$id "
+    status=1
+  fi
+done
+for id in $accepted; do
+  if ! printf '%s\n' "$found" | grep -q -- "^$id "; then
+    echo "$id is no longer reported: remove its line from $exceptions."
+    status=1
+  fi
+done
+
+if [ "$status" -eq 0 ]; then
+  echo "No advisories but the accepted ones of $exceptions."
+fi
+exit "$status"
