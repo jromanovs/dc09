@@ -218,7 +218,8 @@ send a frame, report success, report failure.
   standard input, as raw bytes or as hexadecimal text, and shows every
   field, the checksum received and the one computed, and the data of the
   event. With a key it decrypts the frame first. A line feed after the
-  carriage return, as a text file ends, is dropped. A frame given as an
+  carriage return, as a text file ends, is dropped, from raw bytes and from
+  hexadecimal text alike. A frame given as an
   argument, and data given to `send`, are text in Windows-1252; a
   character it does not have is a wrong argument.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
@@ -254,9 +255,11 @@ send a frame, report success, report failure.
   colour.
 - **CLI-07** Exit codes:
   - `0`: success; for `check`, every judged case passed and the receiver
-    answered after every case;
+    answered after every case; for `decode`, a frame read with a right
+    checksum, whatever its token, `NAK` and `DUH` included;
   - `1`: an internal fault of the program;
-  - `2`: wrong arguments, or a port that cannot be opened;
+  - `2`: wrong arguments, a port outside 1 to 65535 among them, or a port
+    that cannot be opened;
   - `3`: a refused frame, a negative or unable acknowledgement (also a
     `NAK` to an earlier attempt followed by silence), a failed case, or a
     case after which the receiver stopped answering;

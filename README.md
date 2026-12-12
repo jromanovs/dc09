@@ -66,7 +66,8 @@ Exit codes:
 - `0`: success; for `check`, every judged case passed;
 - `1`: an internal fault of the program;
 - `2`: wrong arguments, or a port that cannot be opened;
-- `3`: a refused frame, a `NAK`, a `DUH`, or a failed case;
+- `3`: a refused frame, a `NAK` or `DUH` answer to `send` or `probe`, or
+  a failed case (`decode` exits with `0` for any frame it reads);
 - `4`: no answer or no connection within the timeout;
 - `5`: a key is needed and none is found.
 
