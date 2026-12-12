@@ -31,7 +31,6 @@ import Crypto.Random (getRandomBytes)
 import DC09.Check
   ( Case (..)
   , Context (Context)
-  , Exchange (..)
   , Moment (..)
   , Plan (..)
   , Shape (..)
@@ -40,6 +39,7 @@ import DC09.Check
   , cases
   , describeBytes
   , describeFrame
+  , exchangeAfter
   , expect
   , judge
   , receiverClock
@@ -662,8 +662,10 @@ checkCommand environment format' options =
             receiveFrame link (checkTimeout options) >>= \case
               Got bytes -> pure (Just bytes)
               _ -> pure Nothing
-          exchange estimate' bytes got =
-            let wanted = expect context estimate' bytes in Exchange bytes wanted got (judge context wanted got)
+          -- Over TCP each frame, or the frames sent together, go on a new
+          -- connection, as a receiver may close it after each answer (TX-06).
+          fresh = when (protocol target == Tcp) (closeLink link)
+          awaitAfter sending = sending >>= either (pure . Left) (const (Right <$> awaitAnswer))
           runStep step' = do
             clock <- now environment
             shift <- readIORef offset
@@ -673,18 +675,24 @@ checkCommand environment format' options =
             case shape step' of
               Separately ->
                 traverse
-                  (\bytes -> (sendBytes link bytes >> awaitAnswer >>= learn step') <&> exchange estimate' bytes)
+                  ( \bytes ->
+                      (fresh >> awaitAfter (sendBytes link bytes) >>= traverse (learn step'))
+                        <&> exchangeAfter context estimate' bytes
+                  )
                   frames
               Together -> do
-                _ <- sendBytes link (mconcat frames)
-                answers <- traverse (const awaitAnswer) frames
-                pure (zipWith (exchange estimate') frames answers)
-              Split -> traverse (\bytes -> (splitSend bytes >> awaitAnswer) <&> exchange estimate' bytes) frames
+                fresh
+                sent' <- sendBytes link (mconcat frames)
+                answers <- traverse (const (awaitAfter (pure sent'))) frames
+                pure (zipWith (exchangeAfter context estimate') frames answers)
+              Split -> do
+                fresh
+                traverse (\bytes -> awaitAfter (splitSend bytes) <&> exchangeAfter context estimate' bytes) frames
           splitSend bytes = do
             let (first, second) = ByteString.splitAt (ByteString.length bytes `div` 2) bytes
-            _ <- sendBytes link first
-            threadDelay 1000000
-            sendBytes link second
+            sendBytes link first >>= \case
+              Left why -> pure (Left why)
+              Right () -> threadDelay 1000000 >> sendBytes link second
           learn step' got = do
             clock <- now environment
             when (learnsClock step') $

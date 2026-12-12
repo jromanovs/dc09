@@ -175,6 +175,16 @@ spec = do
           plainNull = (" received NULL 0000 " `Text.isInfixOf`)
       (length afterCase > 10, [pair | pair@(previous, line) <- afterCase, peer previous == peer line])
         `shouldBe` (True, [])
+    it
+      "CLI-04 TX-06 check sends each frame over TCP on a new connection, so a receiver may close after each answer"
+      $ \(port, heard) -> do
+        _ <- dc09 keyring (checkArguments port "tcp")
+        said <- readIORef heard
+        let received = [line | line <- said, "tcp " `Text.isPrefixOf` line, " received " `Text.isInfixOf` line]
+            peers = fmap (take 1 . drop 1 . Text.words) received
+            shared = [peer | peer <- peers, length (filter (== peer) peers) > 1]
+        -- Only the two frames CHK-19 sends together share a connection.
+        (length received > 40, length shared) `shouldBe` (True, 2)
     it "CLI-04 check passes every judged case over UDP and TCP within the bound of nfr.md" $ \(port, _) -> do
       runs <- traverse (timedCheck port) ["udp", "tcp"]
       fmap (\(code, elapsed, bound, _) -> (code, elapsed <= bound)) runs

@@ -19,6 +19,7 @@ module DC09.Check
   , expect
   , judge
   , verdict
+  , exchangeAfter
   , receiverClock
   , supervisionFrame
   , describeFrame
@@ -346,6 +347,15 @@ judge context wanted got = case (wanted, got) of
           Left
             (describeFrame frame' <> " expected with the receiver's time and no data, another form received")
       | otherwise -> Right ()
+
+-- | One frame of a case: the answer received, or why the frame could not be
+-- sent, which is a difference and not an answer awaited.
+exchangeAfter :: Context -> UTCTime -> ByteString -> Either Text (Maybe ByteString) -> Exchange
+exchangeAfter context estimate' bytes = \case
+  Left why -> Exchange bytes wanted Nothing (Left ("not sent: " <> why))
+  Right got -> Exchange bytes wanted got (judge context wanted got)
+  where
+    wanted = expect context estimate' bytes
 
 -- | The verdict of a case from its exchanges and whether the receiver
 -- acknowledged the @NULL@ sent after it.

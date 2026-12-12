@@ -13,6 +13,7 @@ import DC09.Check
   , Step (..)
   , Verdict (..)
   , cases
+  , exchangeAfter
   , expect
   , judge
   , verdict
@@ -183,6 +184,11 @@ spec = do
         )
         [(Just stamp, ""), (Nothing, ""), (Just stamp, "x")]
         `shouldBe` [Right (), Left True, Left True]
+    it "CLI-04 a frame that could not be sent is a difference, not an answer awaited" $
+      fmap
+        (\e -> (received e, isLeft (difference e)))
+        [exchangeAfter context noon "frame" (Left "cannot send: closed")]
+        `shouldBe` [(Nothing, True)]
     it "a reported case says what happened, and fails only when NULL is not acknowledged after it" $
       (verdict False [exchange (Left "no answer")] True, verdict False [exchange (Right ())] False)
         `shouldSatisfy` \case
