@@ -36,12 +36,11 @@ import DC09.Check
   , Shape (..)
   , Step (..)
   , Verdict (NotRunBecause)
+  , acknowledges
   , cases
   , describeBytes
   , describeFrame
   , exchangeAfter
-  , expect
-  , judge
   , receiverClock
   , supervisionFrame
   , verdict
@@ -93,6 +92,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isSpace)
+import Data.Either (fromRight)
 import Data.Foldable (traverse_)
 import Data.Functor ((<&>))
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -345,8 +345,8 @@ targetOptions =
       )
     <*> optional
       ( option
-          (hexReader 1 6)
-          (long "receiver" <> metavar "HEX" <> help "Receiver number: 1 to 6 hexadecimal digits")
+          receiverReader
+          (long "receiver" <> metavar "HEX" <> help "Receiver number: 1 to 6 hexadecimal digits, not 0")
       )
 
 sendOptions :: Parser SendOptions
@@ -453,6 +453,15 @@ hexReader shortest longest = eitherReader $ \given ->
    in case makeHexNumber digits of
         Just number | ByteString.length digits >= shortest && ByteString.length digits <= longest -> Right number
         _ -> Left (show shortest <> " to " <> show longest <> " hexadecimal digits expected")
+
+-- | The receiver number of a frame: 0 is carried only by a negative
+-- acknowledgement (FRM-04).
+receiverReader :: ReadM HexNumber
+receiverReader =
+  hexReader 1 6 >>= \number ->
+    if ByteString.all (== 0x30) (hexText number)
+      then readerError "a receiver number other than 0 expected: 0 is only in a NAK"
+      else pure number
 
 numberReader :: Int -> Int -> ReadM Int
 numberReader lowest highest = eitherReader $ \given -> case readMaybe given of
@@ -708,9 +717,8 @@ checkCommand environment format' options =
             -- Over TCP on a new connection, so that bytes a case left in
             -- the receiver's buffer do not decide the verdict (section 10).
             when (protocol target == Tcp) (closeLink link)
-            _ <- sendBytes link bytes
-            got <- awaitAnswer
-            pure (judge context (expect context (addUTCTime shift clock) bytes) got == Right ())
+            got <- fromRight Nothing <$> awaitAfter (sendBytes link bytes)
+            pure (acknowledges context (addUTCTime shift clock) bytes got)
           runCase case' = case plan case' of
             NotRun why -> finish case' [] Nothing (NotRunBecause why)
             Steps steps -> do

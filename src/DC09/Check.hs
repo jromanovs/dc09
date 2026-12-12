@@ -20,6 +20,7 @@ module DC09.Check
   , judge
   , verdict
   , exchangeAfter
+  , acknowledges
   , receiverClock
   , supervisionFrame
   , describeFrame
@@ -357,12 +358,21 @@ exchangeAfter context estimate' bytes = \case
   where
     wanted = expect context estimate' bytes
 
+-- | Whether the receiver acknowledged the @NULL@ sent after a case: an
+-- answer must be expected and agree; a @NULL@ that could not be built is
+-- never acknowledged (section 10).
+acknowledges :: Context -> UTCTime -> ByteString -> Maybe ByteString -> Bool
+acknowledges context estimate' bytes got = case expect context estimate' bytes of
+  Just wanted -> judge context (Just wanted) got == Right ()
+  Nothing -> False
+
 -- | The verdict of a case from its exchanges and whether the receiver
 -- acknowledged the @NULL@ sent after it.
 verdict :: Bool -> [Exchange] -> Bool -> Verdict
 verdict judged' exchanges acknowledged
   | not acknowledged = Failed "the receiver did not acknowledge NULL after the case"
   | not judged' = Reported (Text.intercalate "; " (fmap happened exchanges))
+  | null exchanges = Failed "no frame of the case could be built"
   | otherwise = case lefts (fmap difference exchanges) of
       [] -> Passed
       why : _ -> Failed why

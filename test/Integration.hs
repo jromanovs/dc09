@@ -92,8 +92,9 @@ spec = do
           , ["send", "nowhere", "--account", "1234"]
           , ["send", "127.0.0.1:1", "--account", "12"]
           , ["frobnicate"]
+          , ["check", "127.0.0.1:1", "--account", "1234", "--receiver", "0"]
           ]
-      fmap (\(code, _, _) -> code) results `shouldBe` replicate 4 (ExitFailure 2)
+      fmap (\(code, _, _) -> code) results `shouldBe` replicate 5 (ExitFailure 2)
     it "CLI-07 exits with 2 on an account or data with a character the frame cannot carry" $ do
       results <-
         traverse

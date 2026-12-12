@@ -12,6 +12,7 @@ import DC09.Check
   , Shape (..)
   , Step (..)
   , Verdict (..)
+  , acknowledges
   , cases
   , exchangeAfter
   , expect
@@ -184,11 +185,21 @@ spec = do
         )
         [(Just stamp, ""), (Nothing, ""), (Just stamp, "x")]
         `shouldBe` [Right (), Left True, Left True]
+    it "CLI-04 a judged case in which no frame was sent fails" $
+      verdict True [] True `shouldSatisfy` \case
+        Failed _ -> True
+        _ -> False
     it "CLI-04 a frame that could not be sent is a difference, not an answer awaited" $
       fmap
         (\e -> (received e, isLeft (difference e)))
         [exchangeAfter context noon "frame" (Left "cannot send: closed")]
         `shouldBe` [(Nothing, True)]
+    it "CLI-04 NULL after a case counts only when its ACK came; a NULL that could not be built does not" $
+      ( acknowledges context noon nullBytes (Just (fromRight "" (encode Nothing "" (ack 0))))
+      , acknowledges context noon nullBytes Nothing
+      , acknowledges context noon "" Nothing
+      )
+        `shouldBe` (True, False, False)
     it "a reported case says what happened, and fails only when NULL is not acknowledged after it" $
       (verdict False [exchange (Left "no answer")] True, verdict False [exchange (Right ())] False)
         `shouldSatisfy` \case
@@ -237,3 +248,4 @@ spec = do
     exchange = Exchange "" Nothing Nothing
     stamp = toTimestamp noon
     nak stamp' data' = Frame (Token Nak False) nakAddress data' [] stamp'
+    nullBytes = fromRight "" (encode Nothing "" (ack 0) {token = Token Null False})
