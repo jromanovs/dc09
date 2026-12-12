@@ -53,7 +53,11 @@ dc09 decode --hex 0A3334...
 - `--events` names a file of event codes and names, one a line:
   `FA Fire alarm`.
 - Every command prints text, or one JSON object a line with
-  `--format json`.
+  `--format json`. Text is coloured on a terminal; `--color never` or the
+  variable `NO_COLOR` turns colour off, `--color always` keeps it in a
+  pipe.
+- `check` ends with the counts of the verdicts, each failed case with its
+  reason, and the cases reported (not judged) and not run.
 - `dc09 --bash-completion-script dc09` prints a completion script; also
   `--zsh-completion-script` and `--fish-completion-script`.
 

@@ -223,12 +223,20 @@ send a frame, report success, report failure.
   Events it sends are test reports: `RP` in `SIA-DCS`, `602` in `ADM-CID`.
   It waits 5 seconds for each answer unless set. Per case it prints the
   frames sent, the answer expected, the answer received, the verdict and
-  the sections of the standard.
+  the sections of the standard; in a case the standard does not settle,
+  the answer looked for is labelled as the answer of `dc09` itself. After
+  the last case it prints the counts of the verdicts, each failed case with
+  its reason, and the cases reported and not run with what they mean.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
   one attempt, waits 10 seconds unless set, and prints one line: `OK` or
   `FAIL`, the answer, and the time to it in milliseconds.
 - **CLI-06** Every command prints text, or JSON with `--format json`: one
-  JSON object a line.
+  JSON object a line. With `--color auto`, the default, text has terminal
+  colours when standard output is a terminal and `NO_COLOR` is unset or
+  empty; `--color always` and `--color never` decide without asking. In
+  colour, a passed case and an acknowledged result are green, a failed
+  one red, a reported case yellow and a case not run dim. JSON has no
+  colour.
 - **CLI-07** Exit codes:
   - `0`: success; for `check`, every judged case passed and the receiver
     answered after every case;
