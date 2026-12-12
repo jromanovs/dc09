@@ -457,7 +457,7 @@ verdictDetail = \case
 
 -- | After the last case: the counts of the verdicts, each failed case with
 -- its reason, and the cases reported and not run with what they mean
--- (CLI-04). The JSON object keeps the counts only.
+-- (CLI-04); the JSON object holds the same lists (CLI-06).
 checkSummary :: [(Case, Verdict)] -> Record
 checkSummary results =
   Record
@@ -478,7 +478,15 @@ checkSummary results =
             [case' | (case', NotRunBecause _) <- results]
             "each case says why; keys are named with --key, the protocol with --protocol"
     )
-    (object [Key.fromText (Text.replace " " "_" name) .= count | (name, _, count) <- counts])
+    ( object
+        ( [Key.fromText (Text.replace " " "_" name) .= count | (name, _, count) <- counts]
+            <> [ "failedCases"
+                   .= [object ["case" .= identifier case', "reason" .= why] | (case', Failed why) <- results]
+               , "reportedCases" .= [identifier case' | (case', Reported _) <- results]
+               , "notRunCases" .= [identifier case' | (case', NotRunBecause _) <- results]
+               ]
+        )
+    )
   where
     tally = Map.fromListWith (+) [(verdictName verdict', 1 :: Int) | (_, verdict') <- results]
     counts =

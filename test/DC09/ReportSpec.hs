@@ -34,6 +34,16 @@ spec = do
                    , "not run   CHK-10 128, CHK-20: each case says why; "
                        <> "keys are named with --key, the protocol with --protocol"
                    ]
+    it
+      "CLI-04 CLI-06 the JSON summary lists the failed cases with their reasons, the reported and the cases not run"
+      $ fmap
+        (\fragment -> fragment `Text.isInfixOf` mconcat (render Json (checkSummary results)))
+        [ "\"failedCases\":[{\"case\":\"CHK-08\",\"reason\":\"no answer expected, ACK 0008 received\"}]"
+        , "\"reportedCases\":[\"CHK-13\"]"
+        , "\"notRunCases\":[\"CHK-10 128\",\"CHK-20\"]"
+        , "\"failed\":1"
+        ]
+        `shouldBe` replicate 4 True
     it "CLI-04 prints only the counts when every case passed" $
       render (Plain NoColour) (checkSummary [(caseOf "CHK-01" True, Passed)])
         `shouldBe` ["passed 1, failed 0, reported 0, not run 0"]
