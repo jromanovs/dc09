@@ -195,7 +195,10 @@ send a frame, report success, report failure.
   acknowledgement (annex I).
 - **TX-06** Over UDP the frame is sent from the port that waits for the
   answer (4.1.1); over TCP the connection is opened, the frame sent and the
-  answer read (5.3).
+  answer read (5.3). A receiver may close the connection after each
+  answer: `check` sends each frame, or the frames a case sends together, on
+  a new connection, and a frame it cannot send is a difference, not an
+  answer awaited.
 
 ## 8. Data of events
 
