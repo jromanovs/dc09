@@ -183,6 +183,8 @@ send a frame, report success, report failure.
 - **TX-03** On `NAK` the transmitter takes the time from it, builds the
   frame again with that time and a new pad, and sends it at once with the
   same sequence; this is a further attempt under TX-02 (5.5.1.9, 5.6.1.2).
+  A message that got a `NAK` and no acknowledgement after it fails as
+  negative, not as unanswered (CLI-07).
 - **TX-04** On `DUH` the message is reported as failed, with the frame
   that was refused (5.6.1.3).
 - **TX-05** An answer other than `NAK` counts only when its sequence,
@@ -245,8 +247,9 @@ send a frame, report success, report failure.
     answered after every case;
   - `1`: an internal fault of the program;
   - `2`: wrong arguments, or a port that cannot be opened;
-  - `3`: a refused frame, a negative or unable acknowledgement, a failed
-    case, or a case after which the receiver stopped answering;
+  - `3`: a refused frame, a negative or unable acknowledgement (also a
+    `NAK` to an earlier attempt followed by silence), a failed case, or a
+    case after which the receiver stopped answering;
   - `4`: no answer or no connection, when nothing of code `3` happened;
   - `5`: a key is needed and none is found.
 - **CLI-08** A key is never given on the command line. `dc09 key set NAME`
