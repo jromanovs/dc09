@@ -67,7 +67,7 @@ Exit codes:
 - `1`: an internal fault of the program;
 - `2`: wrong arguments, or a port that cannot be opened;
 - `3`: a refused frame, a `NAK`, a `DUH`, or a failed case;
-- `4`: no answer or no connection;
+- `4`: no answer or no connection within the timeout;
 - `5`: a key is needed and none is found.
 
 ## For whom

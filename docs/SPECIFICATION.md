@@ -242,7 +242,9 @@ send a frame, report success, report failure.
   its reason, and the cases reported and not run with what they mean.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
   one attempt, waits 10 seconds unless set, and prints one line: `OK` or
-  `FAIL`, the answer, and the time to it in milliseconds.
+  `FAIL`, the answer, and the time to it in milliseconds. The time to
+  open a TCP connection counts against the timeout of `probe`, as it does
+  for the first attempt of `send` and for `check`.
 - **CLI-06** Every command prints text, or JSON with `--format json`: one
   JSON object a line. With `--color auto`, the default, text has terminal
   colours when standard output is a terminal and `NO_COLOR` is unset or
