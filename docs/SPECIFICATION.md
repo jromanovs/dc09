@@ -240,7 +240,9 @@ send a frame, report success, report failure.
   the answer looked for is labelled as the answer of `dc09` itself. A
   judged case in which no frame could be built fails. After
   the last case it prints the counts of the verdicts, each failed case with
-  its reason, and the cases reported and not run with what they mean.
+  its reason, and the cases reported and not run with what they mean; its
+  JSON object holds the same lists (`failedCases` with reasons,
+  `reportedCases`, `notRunCases`) beside the counts.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
   one attempt, waits 10 seconds unless set, and prints one line: `OK` or
   `FAIL`, the answer, and the time to it in milliseconds. The time to

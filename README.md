@@ -57,7 +57,8 @@ dc09 decode --hex 0A3334...
   variable `NO_COLOR` turns colour off, `--color always` keeps it in a
   pipe.
 - `check` ends with the counts of the verdicts, each failed case with its
-  reason, and the cases reported (not judged) and not run.
+  reason, and the cases reported (not judged) and not run; in JSON
+  the same lists, `failedCases`, `reportedCases` and `notRunCases`.
 - `dc09 --bash-completion-script dc09` prints a completion script; also
   `--zsh-completion-script` and `--fish-completion-script`.
 
