@@ -4,10 +4,17 @@
 
 -- | What the commands print, as text or as one JSON object a line
 -- (SPECIFICATION.md, CLI-01 to CLI-06). Every builder gives both forms, so
--- that they cannot say different things.
+-- that they cannot say different things. Colour is chosen here and only
+-- here; JSON never carries it.
 module DC09.Report
   ( Format (..)
   , formatNames
+  , Colour (..)
+  , ColourChoice (..)
+  , colourNames
+  , chooseColour
+  , allowsColour
+  , withColour
   , Record
   , render
   , decodedRecord
@@ -56,25 +63,81 @@ import Data.Aeson.Key qualified as Key
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
+import Data.List (intersperse)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Prelude hiding (sequence)
 
-data Format = Plain | Json
+data Format = Plain Colour | Json
   deriving (Eq, Show)
 
--- | The words of @--format@.
+-- | Whether text carries the escape codes of terminal colours (CLI-06).
+data Colour = NoColour | AnsiColour
+  deriving (Eq, Show)
+
+-- | The words of @--color@.
+data ColourChoice = Auto | Always | Never
+
+-- | The words of @--format@; the colour of text is set after the choice
+-- of @--color@ is known.
 formatNames :: [(String, Format)]
-formatNames = [("text", Plain), ("json", Json)]
+formatNames = [("text", Plain NoColour), ("json", Json)]
+
+colourNames :: [(String, ColourChoice)]
+colourNames = [("auto", Auto), ("always", Always), ("never", Never)]
+
+-- | The colour of the text, given whether the place it goes allows it.
+chooseColour :: ColourChoice -> Bool -> Colour
+chooseColour Auto allowed = if allowed then AnsiColour else NoColour
+chooseColour Always _ = AnsiColour
+chooseColour Never _ = NoColour
+
+-- | Standard output allows colour when it is a terminal and the variable
+-- NO_COLOR is unset or empty (https://no-color.org).
+allowsColour :: Bool -> Maybe String -> Bool
+allowsColour terminal variable = terminal && maybe True null variable
+
+withColour :: Colour -> Format -> Format
+withColour colour (Plain _) = Plain colour
+withColour _ Json = Json
+
+-- | A piece of a line of text and the colour it has on a terminal.
+data Piece = Piece (Maybe Tint) Text
+
+data Tint = Green | Red | Yellow | Dim
 
 -- | Lines of text and the JSON object that say the same.
-data Record = Record [Text] Value
+data Record = Record [[Piece]] Value
+
+-- | A record whose text has no colour.
+textRecord :: [Text] -> Value -> Record
+textRecord = Record . fmap plain
+
+plain :: Text -> [Piece]
+plain text = [Piece Nothing text]
 
 render :: Format -> Record -> [Text]
-render Plain (Record lines' _) = lines'
+render (Plain colour) (Record lines' _) = fmap (foldMap (paint colour)) lines'
 render Json (Record _ value) = [decodeUtf8Lenient (Lazy.toStrict (Aeson.encode value))]
+
+paint :: Colour -> Piece -> Text
+paint AnsiColour (Piece (Just tint) text) = "\ESC[" <> tintCode tint <> "m" <> text <> "\ESC[0m"
+paint _ (Piece _ text) = text
+
+-- | Select Graphic Rendition codes of ECMA-48.
+tintCode :: Tint -> Text
+tintCode = \case
+  Green -> "32"
+  Red -> "31"
+  Yellow -> "33"
+  Dim -> "2"
+
+-- | A word in its colour, then the spaces that make it a label of 10.
+labelPieces :: Tint -> Text -> [Piece]
+labelPieces tint word =
+  [Piece (Just tint) word, Piece Nothing (Text.takeWhileEnd (== ' ') (Text.justifyLeft 10 ' ' word))]
 
 -- | Lines of a label and a value, the values in one column.
 labelled :: [(Text, Text)] -> [Text]
@@ -84,7 +147,7 @@ labelled = fmap (\(label, value) -> Text.justifyLeft 10 ' ' label <> value)
 decodedRecord :: Maybe Names -> Either Refusal Decoded -> Record
 decodedRecord _ (Left refusal) = refusalRecord refusal
 decodedRecord names (Right decoded) =
-  Record
+  textRecord
     (labelled (frameLines frame' <> envelopeLines <> keyLine <> eventLines))
     ( object
         ( frameFields frame'
@@ -205,7 +268,7 @@ qualifierName = \case
 
 refusalRecord :: Refusal -> Record
 refusalRecord refusal =
-  Record
+  textRecord
     (labelled [("refused", describeRefusal refusal)])
     (object ["refused" .= refusalValue refusal])
 
@@ -217,14 +280,14 @@ refusalValue refusal =
 -- | The listener is ready (CLI-03).
 listeningRecord :: Int -> Record
 listeningRecord port =
-  Record
+  textRecord
     ["listening on port " <> showNumber port <> " over TCP and UDP"]
     (object ["listening" .= port])
 
 -- | One frame a listener received and its answer (CLI-03).
 heardRecord :: Protocol -> Text -> Maybe Names -> Reception -> Record
 heardRecord protocol' peer names reception =
-  Record
+  textRecord
     [protocolName protocol' <> " " <> peer <> " received " <> receivedText <> "; " <> answerText]
     ( object
         [ "protocol" .= protocolName protocol'
@@ -251,7 +314,7 @@ heardRecord protocol' peer names reception =
 -- | A frame a transmitter sent (CLI-02).
 sentRecord :: [Key] -> Int -> ByteString -> Record
 sentRecord keys' attempt' bytes =
-  Record
+  textRecord
     [ "sent "
         <> describeBytes keys' bytes
         <> ", attempt "
@@ -267,7 +330,7 @@ sentRecord keys' attempt' bytes =
 -- | An answer, or none, to a frame sent (CLI-02).
 answerRecord :: [Key] -> Maybe ByteString -> Record
 answerRecord keys' got =
-  Record
+  textRecord
     [maybe "answer none within the timeout" (("answer " <>) . describeBytes keys') got]
     (object ["answer" .= fmap (describeBytes keys') got])
 
@@ -275,13 +338,18 @@ answerRecord keys' got =
 resultRecord :: Bool -> Text -> Record
 resultRecord succeeded detail =
   Record
-    [(if succeeded then "result acknowledged: " else "result failed: ") <> detail]
+    [
+      [ Piece Nothing "result "
+      , if succeeded then Piece (Just Green) "acknowledged" else Piece (Just Red) "failed"
+      , Piece Nothing (": " <> detail)
+      ]
+    ]
     (object ["result" .= (if succeeded then "acknowledged" else "failed" :: Text), "detail" .= detail])
 
 -- | The receiver and the account, before the first frame (CLI-04).
 checkHeader :: Text -> Context -> Record
 checkHeader receiver context =
-  Record
+  textRecord
     [ "receiver "
         <> receiver
         <> " over "
@@ -312,9 +380,14 @@ checkHeader receiver context =
 caseRecord :: Context -> Case -> [Exchange] -> Verdict -> Record
 caseRecord context case' exchanges verdict' =
   Record
-    ( (identifier case' <> " " <> title case' <> sectionText)
-        : concatMap exchangeLines exchanges
-          <> ["  " <> verdictText verdict']
+    ( plain (identifier case' <> " " <> title case' <> sectionText)
+        : fmap plain (concatMap exchangeLines exchanges)
+          <> [
+               [ Piece Nothing "  "
+               , Piece (Just (verdictTint verdict')) (verdictName verdict')
+               , Piece Nothing (maybe "" (": " <>) (verdictDetail verdict'))
+               ]
+             ]
     )
     ( object
         [ "case" .= identifier case'
@@ -328,15 +401,16 @@ caseRecord context case' exchanges verdict' =
     )
   where
     sectionText = if null (sections case') then "" else " (" <> Text.intercalate ", " (sections case') <> ")"
+    -- In a case the standard does not settle, the answer looked for is
+    -- what the receiver of dc09 gives, not a rule (decision 0007).
+    expectedLabel = if judged case' then "expected" else "dc09 answers"
     exchangeLines exchange =
       fmap
-        ("  " <>)
-        ( labelled
-            [ ("sent", describeBytes (keys context) (sent exchange))
-            , ("expected", maybe "no answer" describeFrame (expected exchange))
-            , ("received", maybe "no answer" (describeBytes (keys context)) (received exchange))
-            ]
-        )
+        (\(label, value) -> "  " <> Text.justifyLeft 14 ' ' label <> value)
+        [ ("sent", describeBytes (keys context) (sent exchange))
+        , (expectedLabel, maybe "no answer" describeFrame (expected exchange))
+        , ("received", maybe "no answer" (describeBytes (keys context)) (received exchange))
+        ]
     exchangeValue exchange =
       object
         [ "sent" .= describeBytes (keys context) (sent exchange)
@@ -345,15 +419,19 @@ caseRecord context case' exchanges verdict' =
         , "difference" .= either Just (const Nothing) (difference exchange)
         ]
 
-verdictText :: Verdict -> Text
-verdictText verdict' = verdictName verdict' <> maybe "" (": " <>) (verdictDetail verdict')
-
 verdictName :: Verdict -> Text
 verdictName = \case
   Passed -> "passed"
   Failed _ -> "failed"
   Reported _ -> "reported"
   NotRunBecause _ -> "not run"
+
+verdictTint :: Verdict -> Tint
+verdictTint = \case
+  Passed -> Green
+  Failed _ -> Red
+  Reported _ -> Yellow
+  NotRunBecause _ -> Dim
 
 verdictDetail :: Verdict -> Maybe Text
 verdictDetail = \case
@@ -362,21 +440,50 @@ verdictDetail = \case
   Reported what -> Just what
   NotRunBecause why -> Just why
 
--- | The counts of the verdicts, after the last case.
-checkSummary :: [Verdict] -> Record
-checkSummary verdicts =
+-- | After the last case: the counts of the verdicts, each failed case with
+-- its reason, and the cases reported and not run with what they mean
+-- (CLI-04). The JSON object keeps the counts only.
+checkSummary :: [(Case, Verdict)] -> Record
+checkSummary results =
   Record
-    [Text.intercalate ", " [name <> " " <> showNumber count | (name, count) <- counts]]
-    (object [Key.fromText (Text.replace " " "_" name) .= count | (name, count) <- counts])
+    ( intersperse
+        (Piece Nothing ", ")
+        [Piece (Just tint) (name <> " " <> showNumber count) | (name, tint, count) <- counts]
+        : [ labelPieces Red "failed" <> plain (identifier case' <> " " <> title case' <> ": " <> why)
+          | (case', Failed why) <- results
+          ]
+          <> listed
+            Yellow
+            "reported"
+            [case' | (case', Reported _) <- results]
+            "not judged, as the standard sets no answer; \"dc09 answers\" is what dc09 listen answers"
+          <> listed
+            Dim
+            "not run"
+            [case' | (case', NotRunBecause _) <- results]
+            "each case says why; keys are named with --key, the protocol with --protocol"
+    )
+    (object [Key.fromText (Text.replace " " "_" name) .= count | (name, _, count) <- counts])
   where
-    tally = Map.fromListWith (+) [(verdictName verdict', 1 :: Int) | verdict' <- verdicts]
-    counts = [(name, Map.findWithDefault 0 name tally) | name <- ["passed", "failed", "reported", "not run"]]
+    tally = Map.fromListWith (+) [(verdictName verdict', 1 :: Int) | (_, verdict') <- results]
+    counts =
+      [ (name, tint, Map.findWithDefault 0 name tally)
+      | (name, tint) <- [("passed", Green), ("failed", Red), ("reported", Yellow), ("not run", Dim)]
+      ]
+    listed tint word cases' meaning =
+      [ labelPieces tint word <> plain (Text.intercalate ", " (fmap identifier cases') <> ": " <> meaning)
+      | not (null cases')
+      ]
 
 -- | The one line of @probe@ (CLI-05).
 probeRecord :: Bool -> Text -> Int -> Record
 probeRecord ok detail milliseconds =
   Record
-    [(if ok then "OK " else "FAIL ") <> detail <> " " <> showNumber milliseconds <> " ms"]
+    [
+      [ if ok then Piece (Just Green) "OK" else Piece (Just Red) "FAIL"
+      , Piece Nothing (" " <> detail <> " " <> showNumber milliseconds <> " ms")
+      ]
+    ]
     ( object
         [ "result" .= (if ok then "OK" else "FAIL" :: Text)
         , "answer" .= detail
@@ -387,7 +494,7 @@ probeRecord ok detail milliseconds =
 -- | A fault that ends a command: no connection, a key not found, a file
 -- that cannot be read.
 problemRecord :: Text -> Record
-problemRecord why = Record [why] (object ["problem" .= why])
+problemRecord why = textRecord [why] (object ["problem" .= why])
 
 hex4 :: (Integral a) => a -> Text
 hex4 = windows . showHex 4 . toInteger

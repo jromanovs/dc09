@@ -72,7 +72,18 @@ import DC09.Receiver (Reception (..), defaultSettings, receive)
 import DC09.Receiver qualified as Receiver
 import DC09.Refusal (Refusal (..))
 import DC09.Refusal qualified as Field
-import DC09.Report (Format (..), Record, formatNames, render)
+import DC09.Report
+  ( Colour (..)
+  , ColourChoice (..)
+  , Format (..)
+  , Record
+  , allowsColour
+  , chooseColour
+  , colourNames
+  , formatNames
+  , render
+  , withColour
+  )
 import DC09.Report qualified as Report
 import DC09.Transmitter (Action (..), Failure (..), Input (..), Message (..), initialState, step)
 import DC09.Transmitter qualified as Transmitter
@@ -97,9 +108,18 @@ import Data.Version (showVersion)
 import GHC.Clock (getMonotonicTime)
 import Options.Applicative
 import Paths_dc09 (version)
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
-import System.IO (BufferMode (..), hFlush, hSetBuffering, hSetEncoding, stderr, stdout, utf8)
+import System.IO
+  ( BufferMode (..)
+  , hFlush
+  , hIsTerminalDevice
+  , hSetBuffering
+  , hSetEncoding
+  , stderr
+  , stdout
+  , utf8
+  )
 import Text.Read (readMaybe)
 
 -- | What a command may do outside itself.
@@ -108,6 +128,8 @@ data Environment = Environment
   -- ^ A line of the report, on standard output.
   , complain :: Text -> IO ()
   -- ^ A line on standard error.
+  , colourAllowed :: IO Bool
+  -- ^ Standard output takes colour when @--color auto@ (CLI-06).
   , now :: IO UTCTime
   , randomBytes :: Int -> IO ByteString
   , keys :: Keys
@@ -125,6 +147,7 @@ systemEnvironment = do
     Environment
       { say = \line -> withMVar lock (const (Text.IO.putStrLn line >> hFlush stdout))
       , complain = withMVar lock . const . Text.IO.hPutStrLn stderr
+      , colourAllowed = allowsColour <$> hIsTerminalDevice stdout <*> lookupEnv "NO_COLOR"
       , now = getCurrentTime
       , randomBytes = getRandomBytes
       , keys = systemKeys
@@ -142,7 +165,9 @@ main = do
 -- | Runs one command line and gives its exit code (CLI-07).
 run :: Environment -> [String] -> IO ExitCode
 run environment arguments = case execParserPure (prefs showHelpOnEmpty) programInfo arguments of
-  Success (Run format' command') -> guarded (exitCode <$> perform environment format' command')
+  Success (Run format' choice command') -> guarded $ do
+    colour <- chooseColour choice <$> colourAllowed environment
+    exitCode <$> perform environment (withColour colour format') command'
   Failure failure -> case renderFailure failure "dc09" of
     (text, ExitSuccess) -> say environment (Text.pack text) >> pure ExitSuccess
     (text, _) -> complain environment (Text.pack text) >> pure (exitCode Exit.Arguments)
@@ -158,7 +183,7 @@ run environment arguments = case execParserPure (prefs showHelpOnEmpty) programI
           complain environment ("internal fault: " <> Text.pack (show (failure :: SomeException)))
           pure (exitCode Exit.Internal)
 
-data Run = Run Format Command
+data Run = Run Format ColourChoice Command
 
 data Command
   = Decode DecodeOptions
@@ -216,29 +241,32 @@ programInfo =
       hsubparser
         ( command
             "decode"
-            (info (Run <$> formatOption <*> (Decode <$> decodeOptions)) (progDesc "Show the fields of one frame"))
+            ( info
+                (Run <$> formatOption <*> colourOption <*> (Decode <$> decodeOptions))
+                (progDesc "Show the fields of one frame")
+            )
             <> command
               "send"
               ( info
-                  (Run <$> formatOption <*> (Send <$> sendOptions))
+                  (Run <$> formatOption <*> colourOption <*> (Send <$> sendOptions))
                   (progDesc "Send an event or a supervision message as a transmitter")
               )
             <> command
               "listen"
               ( info
-                  (Run <$> formatOption <*> (Listen <$> listenOptions))
+                  (Run <$> formatOption <*> colourOption <*> (Listen <$> listenOptions))
                   (progDesc "Answer frames on TCP and UDP as a receiver")
               )
             <> command
               "check"
               ( info
-                  (Run <$> formatOption <*> (CheckReceiver <$> checkOptions))
+                  (Run <$> formatOption <*> colourOption <*> (CheckReceiver <$> checkOptions))
                   (progDesc "Run the cases of a receiver check")
               )
             <> command
               "probe"
               ( info
-                  (Run <$> formatOption <*> (Probe <$> probeOptions))
+                  (Run <$> formatOption <*> colourOption <*> (Probe <$> probeOptions))
                   (progDesc "Send one supervision message and print one line")
               )
             <> command "key" (info keyCommands (progDesc "Store keys in the macOS keychain"))
@@ -248,7 +276,7 @@ programInfo =
         ( command
             "set"
             ( info
-                ( Run Plain . KeySet
+                ( Run (Plain NoColour) Never . KeySet
                     <$> argument nameReader (metavar "NAME" <> help "Name of the key; security prompts for the key itself")
                 )
                 (progDesc "Store a key under a name")
@@ -262,7 +290,21 @@ formatOption :: Parser Format
 formatOption =
   option
     (wordReader formatNames)
-    (long "format" <> value Plain <> metavar "text|json" <> help "Print text, or one JSON object a line")
+    ( long "format"
+        <> value (Plain NoColour)
+        <> metavar "text|json"
+        <> help "Print text, or one JSON object a line"
+    )
+
+colourOption :: Parser ColourChoice
+colourOption =
+  option
+    (wordReader colourNames)
+    ( long "color"
+        <> value Auto
+        <> metavar "auto|always|never"
+        <> help "Colour of text: auto on a terminal unless NO_COLOR is set, always or never"
+    )
 
 decodeOptions :: Parser DecodeOptions
 decodeOptions =
@@ -662,10 +704,12 @@ checkCommand environment format' options =
               exchanges <- concat <$> traverse runStep steps
               acknowledged <- acknowledgedAfter
               finish case' exchanges (verdict (judged case') exchanges acknowledged)
-          finish case' exchanges verdict' = emit environment format' (Report.caseRecord context case' exchanges verdict') >> pure verdict'
-      verdicts <- traverse runCase (cases context)
-      emit environment format' (Report.checkSummary verdicts)
-      pure (if any failed verdicts then Exit.Refused else Exit.Success)
+          finish case' exchanges verdict' =
+            emit environment format' (Report.caseRecord context case' exchanges verdict')
+              >> pure (case', verdict')
+      results <- traverse runCase (cases context)
+      emit environment format' (Report.checkSummary results)
+      pure (if any (failed . snd) results then Exit.Refused else Exit.Success)
   where
     failed = \case
       Check.Failed _ -> True

@@ -136,6 +136,18 @@ spec = do
         (\(code, out, _) -> (code, all (`elem` Text.words (Text.unwords out)) ["sent", "answer"]))
         results
         `shouldBe` replicate 2 (ExitSuccess, True)
+    it "CLI-06 --color always colours without a terminal; auto, never and JSON do not" $ \(port, _) -> do
+      runs <-
+        traverse
+          (dc09 [] . (["probe", local port, "--account", "1234"] <>))
+          [["--color", "always"], [], ["--color", "never"], ["--color", "always", "--format", "json"]]
+      fmap (\(_, out, _) -> any (Text.isInfixOf "\ESC[32mOK") out) runs
+        `shouldBe` [True, False, False, False]
+    it "CLI-06 auto colours on a terminal" $ \(port, _) -> do
+      (environment, out, _, _) <- program [] Map.empty
+      code <- run environment {colourAllowed = pure True} ["probe", local port, "--account", "1234"]
+      said <- readIORef out
+      (code, any (Text.isInfixOf "\ESC[32mOK") said) `shouldBe` (ExitSuccess, True)
     it "TX-06 RCV-11 a TCP connection stays open for further frames" $ \(port, _) -> do
       opened <- openLink Tcp (Endpoint "127.0.0.1" (show port))
       answers <- case opened of
@@ -379,6 +391,7 @@ program keys' files = do
         system
           { say = append out
           , complain = append err
+          , colourAllowed = pure False
           , keys = keychainKeys MacOS security (const (pure Nothing))
           , readInput = \path -> pure (maybe (Left "no such file") Right (Map.lookup path files))
           }
