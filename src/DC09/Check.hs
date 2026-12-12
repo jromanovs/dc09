@@ -317,11 +317,11 @@ expect context clock bytes =
         ([], _) -> bytes
       Udp -> bytes
 
--- | Compares an answer received with the answer expected: the token, the
--- sequence, the receiver number, the prefix and the account; an encrypted
--- answer must also decrypt with a key of the case, and the decoder reads an
--- encrypted frame only with its timestamp. The pad and the time are not
--- compared.
+-- | Compares an answer received with the answer expected: the checksum,
+-- the token, the sequence, the receiver number, the prefix and the account;
+-- an encrypted answer must also decrypt with a key of the case, and the
+-- decoder reads an encrypted frame only with its timestamp. The pad and the
+-- time are not compared.
 judge :: Context -> Maybe Frame -> Maybe ByteString -> Either Text ()
 judge context wanted got = case (wanted, got) of
   (Nothing, Nothing) -> Right ()
@@ -331,6 +331,13 @@ judge context wanted got = case (wanted, got) of
     Left _ ->
       Left (describeFrame frame' <> " expected, " <> describeBytes (keys context) bytes <> " received")
     Right decoded
+      | checksumReceived (envelope decoded) /= checksumComputed (envelope decoded) ->
+          Left
+            ( describeFrame frame'
+                <> " expected, "
+                <> describeFrame (frame decoded)
+                <> " with a wrong checksum received"
+            )
       | token (frame decoded) /= token frame' || address (frame decoded) /= address frame' ->
           Left (describeFrame frame' <> " expected, " <> describeFrame (frame decoded) <> " received")
       | otherwise -> Right ()

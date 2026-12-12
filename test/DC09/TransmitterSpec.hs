@@ -15,7 +15,7 @@ import DC09.Frame
   , nakAddress
   , sequenceNumber
   )
-import DC09.Generators (hexNumber, noon, sequenceOf, testKey)
+import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wrongChecksum)
 import DC09.Timestamp (Timestamp, toTimestamp)
 import DC09.Transmitter
   ( Action (..)
@@ -90,6 +90,13 @@ spec = do
       kinds
         (run [NewMessage (event "1234"), Answer (ack "1234" 2), Answer (ack "9999" 1), Answer (ack "1234" 1)])
         `shouldBe` ["send", "acknowledged"]
+    it "TX-05 ignores an answer with a wrong checksum" $
+      kinds (run [NewMessage (event "1234"), Answer (wrongChecksum (ack "1234" 1))]) `shouldBe` ["send"]
+    it "TX-05 counts only an encrypted acknowledgement for an encrypted frame" $
+      ( kinds (run [NewMessage (encryptedEvent "1234"), Answer (ack "1234" 1)])
+      , kinds (run [NewMessage (encryptedEvent "1234"), Answer (encryptedAck "1234" 1)])
+      )
+        `shouldBe` (["send"], ["send", "acknowledged"])
     it "TX-05 counts an RSP to a supervision message as an acknowledgement" $
       kinds (run [NewMessage (supervision Null), Answer (response 0)]) `shouldBe` ["send", "acknowledged"]
   where
@@ -104,6 +111,14 @@ spec = do
     answerBytes kind' address'' stamp = fromRight "" (encode Nothing random (Frame (Token kind' False) address'' "" [] stamp))
     ack account' number = answerBytes Ack (address' account' number) Nothing
     unable account' number = answerBytes Duh (address' account' number) Nothing
+    encryptedAck account' number =
+      fromRight
+        ""
+        ( encode
+            (Just testKey)
+            random
+            (Frame (Token Ack True) (address' account' number) "" [] (Just (toTimestamp clock)))
+        )
     response number = answerBytes Rsp (address' "1234" number) Nothing
     nak time = answerBytes Nak nakAddress (Just (toTimestamp time))
     run inputs = concat (snd (mapAccumL (step defaultSettings clock random) initialState inputs))

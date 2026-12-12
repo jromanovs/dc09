@@ -22,6 +22,7 @@ import DC09.Cipher (Key)
 import DC09.Frame
   ( Address (..)
   , Decoded (..)
+  , Envelope (..)
   , Frame (..)
   , HexNumber
   , Kind (..)
@@ -107,10 +108,12 @@ step settings clock random state = \case
     Nothing -> (state, [])
   Answer bytes -> case flight state of
     Just current ->
-      either
-        (const (state, []))
-        (respond current)
-        (decode (const (maybeToList (sealing (message current)))) bytes)
+      case decode (const (maybeToList (sealing (message current)))) bytes of
+        -- An answer with a wrong checksum is ignored (TX-05).
+        Right decoded
+          | checksumReceived (envelope decoded) == checksumComputed (envelope decoded) ->
+              respond current decoded
+        _ -> (state, [])
     Nothing -> (state, [])
   where
     numberFor message'
@@ -120,7 +123,10 @@ step settings clock random state = \case
     respond current decoded =
       let answer = frame decoded
           done = state {flight = Nothing}
-          matches = address answer == address (sent current)
+          sameAddress = address answer == address (sent current)
+          -- An encrypted frame counts only an encrypted acknowledgement; a
+          -- DUH is never encrypted (TX-05, RCV-05).
+          matches = sameAddress && encrypted (token answer) == encrypted (token (sent current))
        in case kind (token answer) of
             Nak
               | attempt current < attempts settings ->
@@ -134,7 +140,7 @@ step settings clock random state = \case
               | otherwise -> (done, [Failed Negative])
             Ack | matches -> (done, [Succeeded decoded])
             Rsp | matches && supervision (sent current) -> (done, [Succeeded decoded])
-            Duh | matches -> (done, [Failed (Unable (sent current))])
+            Duh | sameAddress -> (done, [Failed (Unable (sent current))])
             _ -> (state, [])
     send base message' number time attempt' refused' =
       let frame' = stamped time ((template message') {address = (address (template message')) {sequence = number}})

@@ -6,6 +6,7 @@
 module DC09.Generators
   ( ValidFrame (..)
   , wire
+  , wrongChecksum
   , sealedContent
   , testKey
   , otherKey
@@ -146,6 +147,13 @@ wire counted =
     <> showHex 3 (toInteger (ByteString.length counted))
     <> counted
     <> "\r"
+
+-- | The bytes of a frame with its checksum one higher (TX-05, CHK-08).
+wrongChecksum :: ByteString -> ByteString
+wrongChecksum bytes =
+  ByteString.take 1 bytes
+    <> showHex 4 (toInteger (checksum (ByteString.dropEnd 1 (ByteString.drop 9 bytes)) + 1))
+    <> ByteString.drop 5 bytes
 
 -- | Counted characters of an encrypted frame: the header, the bracket and
 -- the given text encrypted with the key.

@@ -33,12 +33,14 @@ import DC09.Frame
   , readEnvelope
   , sequenceNumber
   )
-import DC09.Generators (hexNumber, noon, sequenceOf, testKey)
+import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wrongChecksum)
 import DC09.Transport (Protocol (..))
+import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight, isLeft)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Prelude hiding (sequence)
 
@@ -163,6 +165,11 @@ spec = do
         `shouldSatisfy` \case
           (Passed, Failed _, Failed _) -> True
           _ -> False
+    it "TX-05 an answer with a wrong checksum is a difference" $
+      Bifunctor.first
+        ("with a wrong checksum received" `Text.isInfixOf`)
+        (judge context (Just (ack 1)) (Just (wrongChecksum (fromRight "" (encode Nothing "" (ack 1))))))
+        `shouldBe` Left True
     it "a reported case says what happened, and fails only when NULL is not acknowledged after it" $
       (verdict False [exchange (Left "no answer")] True, verdict False [exchange (Right ())] False)
         `shouldSatisfy` \case
