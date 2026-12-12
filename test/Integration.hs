@@ -150,7 +150,7 @@ spec = do
       said <- readIORef out
       (code, any (Text.isInfixOf "\ESC[32mOK") said) `shouldBe` (ExitSuccess, True)
     it "TX-06 RCV-11 a TCP connection stays open for further frames" $ \(port, _) -> do
-      opened <- openLink Tcp (Endpoint "127.0.0.1" (show port))
+      opened <- openLink 2 Tcp (Endpoint "127.0.0.1" (show port))
       answers <- case opened of
         Right link -> do
           answers <- traverse (\frame -> sendBytes link frame >> receiveFrame link 2) [nullFrame, nullFrame]
@@ -235,7 +235,7 @@ spec = do
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
       (length (identifiers specification), untested specification sources) `shouldBe` (69, [])
-  describe "no receiver" $
+  describe "no receiver" $ do
     it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
       port <- freePort
       start <- getMonotonicTime
@@ -247,6 +247,12 @@ spec = do
       finish <- getMonotonicTime
       (fmap (\(code, out, _) -> (code, mentions ["FAIL"] out)) results, finish - start < 4)
         `shouldBe` (replicate 2 (ExitFailure 4, True), True)
+    it "CLI-05 probe over TCP ends within its timeout when the connection is never answered" $ do
+      -- 192.0.2.1 is reserved for documentation (RFC 5737): nothing answers it.
+      start <- getMonotonicTime
+      (code, _, _) <- dc09 [] ["probe", "192.0.2.1:5000", "--account", "1234", "--timeout", "1"]
+      finish <- getMonotonicTime
+      (code, finish - start < 2) `shouldBe` (ExitFailure 4, True)
   where
     -- A run of check with its time and the bound of nfr.md: every awaited
     -- answer, the NULL after each case run included, times the timeout of

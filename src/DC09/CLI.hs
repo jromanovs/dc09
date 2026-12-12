@@ -599,16 +599,16 @@ failureOutcome = \case
   Unwritable refusal -> (Exit.Arguments, "the message cannot be written as a frame: " <> Text.pack (show refusal))
   Busy -> (Exit.Internal, "a message is already in flight")
 
-withLink :: Environment -> Format -> Target -> (Link -> IO Outcome) -> IO Outcome
-withLink environment format' target next =
-  openLink (protocol target) (endpoint target) >>= \case
+withLink :: Environment -> Format -> NominalDiffTime -> Target -> (Link -> IO Outcome) -> IO Outcome
+withLink environment format' patience' target next =
+  openLink patience' (protocol target) (endpoint target) >>= \case
     Left why -> emit environment format' (Report.problemRecord why) >> pure Exit.Silence
     Right link -> next link `finally` closeLink link
 
 sendCommand :: Environment -> Format -> SendOptions -> IO Outcome
 sendCommand environment format' options =
   withKeys environment (maybeToList (sendKey options)) $ \keys' ->
-    withLink environment format' (sendTarget options) $ \link -> do
+    withLink environment format' (Transmitter.timeout (transmitter options)) (sendTarget options) $ \link -> do
       let template' = templateOf (sendTarget options) (sendKind options) (dataText options)
           message' = Message template' {token = (token template') {encrypted = not (null keys')}} (safeFirst keys')
       result <-
@@ -663,7 +663,7 @@ checkCommand environment format' options =
           Context (protocol target) (targetAccount target) (targetPrefix target) (targetReceiver target) keys'
         Endpoint host' port' = endpoint target
     emit environment format' (Report.checkHeader (Text.pack (host' <> ":" <> port')) context)
-    withLink environment format' target $ \link -> do
+    withLink environment format' (checkTimeout options) target $ \link -> do
       offset <- newIORef (0 :: NominalDiffTime)
       -- The difference learnt in the case being run, printed with it (CHK-11).
       learnt <- newIORef (Nothing :: Maybe NominalDiffTime)
@@ -744,10 +744,12 @@ probeCommand environment format' options =
     start <- getMonotonicTime
     let elapsed = (\finish -> round ((finish - start) * 1000)) <$> getMonotonicTime
         target = probeTarget options
-    opened <- openLink (protocol target) (endpoint target)
+    opened <- openLink (probeTimeout options) (protocol target) (endpoint target)
     case opened of
       Left why -> elapsed >>= emit environment format' . Report.probeRecord False why >> pure Exit.Silence
       Right link -> flip finally (closeLink link) $ do
+        -- The time the connection took counts against the timeout (CLI-05).
+        connecting <- subtract start <$> getMonotonicTime
         lastAnswer <- newIORef Nothing
         let template' = templateOf target Null Nothing
             message' = Message template' {token = (token template') {encrypted = not (null keys')}} (safeFirst keys')
@@ -755,7 +757,7 @@ probeCommand environment format' options =
           transmit
             environment
             link
-            (Transmitter.Settings (probeTimeout options) 1)
+            (Transmitter.Settings (probeTimeout options - realToFrac connecting) 1)
             message'
             (\_ _ -> pure ())
             (traverse_ (writeIORef lastAnswer . Just))

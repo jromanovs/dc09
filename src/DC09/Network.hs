@@ -53,10 +53,12 @@ import System.Timeout (timeout)
 
 -- | A connection to a receiver over TCP, or a UDP socket that sends from
 -- the port it waits on (TX-06). A TCP connection closed by the receiver
--- is opened again for the next frame.
+-- is opened again for the next frame, within the same time as the first.
 data Link = Link
   { protocol :: Protocol
   , endpoint :: Endpoint
+  , patience :: NominalDiffTime
+  -- ^ How long a connection may take to open.
   , connection :: IORef (Maybe Socket)
   , pending :: IORef ByteString
   }
@@ -65,38 +67,43 @@ data Received = Got ByteString | Quiet | Closed
   deriving (Eq, Show)
 
 -- | Opens the link now, so that a receiver that cannot be reached is
--- reported before anything is sent.
-openLink :: Protocol -> Endpoint -> IO (Either Text Link)
-openLink protocol' endpoint' = do
-  opened <- connectTo protocol' endpoint'
+-- reported before anything is sent; the connection must open within the
+-- time given, which counts against the timeout of the command (CLI-05).
+openLink :: NominalDiffTime -> Protocol -> Endpoint -> IO (Either Text Link)
+openLink patience' protocol' endpoint' = do
+  opened <- connectTo patience' protocol' endpoint'
   case opened of
     Left why -> pure (Left why)
-    Right socket' -> Right <$> (Link protocol' endpoint' <$> newIORef (Just socket') <*> newIORef ByteString.empty)
+    Right socket' ->
+      Right
+        <$> (Link protocol' endpoint' patience' <$> newIORef (Just socket') <*> newIORef ByteString.empty)
 
-connectTo :: Protocol -> Endpoint -> IO (Either Text Socket)
-connectTo protocol' (Endpoint host' port') = do
+connectTo :: NominalDiffTime -> Protocol -> Endpoint -> IO (Either Text Socket)
+connectTo patience' protocol' (Endpoint host' port') = do
+  deadline <- (+ realToFrac patience') <$> getMonotonicTime
   resolved <- try (getAddrInfo (Just hints) (Just host') (Just port'))
   case resolved of
     Left failure -> pure (Left ("cannot resolve " <> Text.pack host' <> ": " <> describe failure))
-    Right addresses -> first addresses
+    Right addresses -> first deadline addresses
   where
     hints = defaultHints {addrSocketType = if protocol' == Tcp then Stream else Datagram}
-    first [] = pure (Left ("no connection to " <> Text.pack host' <> " port " <> Text.pack port'))
-    first (address : rest) = do
+    first _ [] = pure (Left ("no connection to " <> Text.pack host' <> " port " <> Text.pack port'))
+    first deadline (address : rest) = do
+      left <- (deadline -) <$> getMonotonicTime
       attempt <-
         try $ bracketOnError (openSocket address) close $ \socket' -> do
-          connected <- timeout 5000000 (connect socket' (addrAddress address))
+          connected <- timeout (micro (realToFrac left)) (connect socket' (addrAddress address))
           maybe (close socket' >> pure Nothing) (const (pure (Just socket'))) connected
       case attempt of
         Right (Just socket') -> pure (Right socket')
-        Right Nothing -> first rest
-        Left failure -> if null rest then pure (Left ("no connection: " <> describe failure)) else first rest
+        Right Nothing -> first deadline rest
+        Left failure -> if null rest then pure (Left ("no connection: " <> describe failure)) else first deadline rest
 
 -- | Sends the bytes; a TCP connection the receiver closed is opened again.
 sendBytes :: Link -> ByteString -> IO (Either Text ())
 sendBytes link bytes = do
   current <- readIORef (connection link)
-  socket' <- maybe (connectTo (protocol link) (endpoint link)) (pure . Right) current
+  socket' <- maybe (connectTo (patience link) (protocol link) (endpoint link)) (pure . Right) current
   case socket' of
     Left why -> pure (Left why)
     Right open -> do
