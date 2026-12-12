@@ -301,8 +301,10 @@ Judged by the standard:
   behind and takes the receiver's time from the `NAK`. Relative to that
   time, frames 15 seconds ahead and 35 seconds behind get `*ACK`, frames
   25 seconds ahead and 45 seconds behind get `NAK` in the form of RCV-04.
-  The difference between the two clocks is printed, not judged (5.5.1.9,
-  5.5.3.2, 5.6.2.1, C.2.3.13).
+  A `NAK` without the receiver's time, or with data, is a difference. The
+  difference between the two clocks is printed, in text and in JSON
+  (`clockDifferenceMs`, positive when the receiver is ahead), not judged
+  (5.5.1.9, 5.5.3.2, 5.6.2.1, C.2.3.13).
 - **CHK-12** Encrypted event with another key of the same length: no
   answer (5.6.2.4).
 
