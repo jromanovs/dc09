@@ -104,6 +104,20 @@ spec = do
         (\(f, _) -> (kind (token f), sequenceNumber (sequence (address f)), hexText (account (address f))))
         (answer (receive plainSettings later random (wire "\"SIA-DCS\"0007L0#1234[|starts with a bar]")))
         `shouldBe` Just (Duh, 7, "1234")
+    it
+      "RCV-08 answers with DUH a frame refused in its address: an account of 2 digits, R0 on an event, a prefix of 7"
+      $ fmap
+        ( fmap
+            (\(f, _) -> (kind (token f), sequenceNumber (sequence (address f)), hexText (account (address f))))
+            . answer
+            . receive plainSettings later random
+            . wire
+        )
+        [ "\"SIA-DCS\"0007L0#12[#12|NRP]"
+        , "\"SIA-DCS\"0008R0L0#1234[#1234|NRP]"
+        , "\"SIA-DCS\"0009L1234567#1234[]"
+        ]
+        `shouldBe` [Just (Duh, 7, "12"), Just (Duh, 8, "1234"), Just (Duh, 9, "1234")]
     it "RCV-08 gives no answer when the sequence or the account cannot be read" $
       answer (receive plainSettings later random (wire "\"SIA-DCS\"00x7L0#1234[]"))
         `shouldSatisfy` isNothing

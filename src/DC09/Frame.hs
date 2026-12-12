@@ -23,6 +23,7 @@ module DC09.Frame
   , Decoded (..)
   , decode
   , encode
+  , render
   , readEnvelope
   , readFrame
   , readAddress
@@ -376,6 +377,8 @@ wrap counted' =
     <> counted'
     <> "\r"
 
+-- | The counted characters of a frame as given, not read back: the
+-- receiver writes with it a @DUH@ to an address out of range (RCV-08).
 render :: Maybe Key -> ByteString -> Frame -> Either Refusal ByteString
 render key' random frame' = (header <>) . ("[" <>) <$> body
   where

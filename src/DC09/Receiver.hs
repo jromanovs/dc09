@@ -22,11 +22,14 @@ import DC09.Frame
   , readAddress
   , readEnvelope
   , readFrame
+  , render
+  , wrap
   )
 import DC09.Refusal (Refusal (..))
 import DC09.Refusal qualified as Field
 import DC09.Timestamp (Window, defaultWindow, onTime, toTimestamp)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Set (Set)
@@ -64,7 +67,13 @@ receive settings clock random bytes = case readEnvelope bytes of
     let outcome' = uncurry (Decoded envelope') <$> readFrame (keysFor settings) envelope'
      in Reception outcome' (answerTo settings clock envelope' outcome' >>= written)
   where
-    written (frame', key') = either (const Nothing) (Just . (frame',)) (encode key' random frame')
+    written (frame', key') = either (const (unchecked frame')) (Just . (frame',)) (encode key' random frame')
+    -- A DUH repeats the address of the frame, read without its ranges, so
+    -- it is written as given when the encoder refuses that address.
+    unchecked frame'
+      | kind (token frame') == Duh =
+          either (const Nothing) (Just . (frame',) . wrap) (render Nothing ByteString.empty frame')
+      | otherwise = Nothing
 
 answerTo :: Settings -> UTCTime -> Envelope -> Either Refusal Decoded -> Maybe (Frame, Maybe Key)
 answerTo settings clock envelope' outcome'
