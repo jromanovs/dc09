@@ -187,9 +187,11 @@ send a frame, report success, report failure.
   negative, not as unanswered (CLI-07).
 - **TX-04** On `DUH` the message is reported as failed, with the frame
   that was refused (5.6.1.3).
-- **TX-05** An answer other than `NAK` counts only when its sequence,
-  receiver number, prefix and account match the frame sent (5.5.1.5);
-  others are ignored. An `RSP` to a supervision message counts as an
+- **TX-05** An answer other than `NAK` counts only when its checksum is
+  right and its sequence, receiver number, prefix and account match the
+  frame sent (5.5.1.5); an encrypted frame is acknowledged only by an
+  encrypted answer (5.5.3.1); others are ignored. A `DUH` is never
+  encrypted (RCV-05) and counts by its address. An `RSP` to a supervision message counts as an
   acknowledgement (annex I).
 - **TX-06** Over UDP the frame is sent from the port that waits for the
   answer (4.1.1); over TCP the connection is opened, the frame sent and the
