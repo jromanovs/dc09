@@ -62,7 +62,9 @@ data Message = Message {template :: Frame, sealing :: Maybe Key}
 
 data State = State {lastSequences :: Map HexNumber Sequence, flight :: Maybe Flight}
 
-data Flight = Flight {message :: Message, sent :: Frame, written :: ByteString, attempt :: Int}
+-- | The message in flight; whether a @NAK@ answered an earlier attempt
+-- decides how it fails after the last one (CLI-07).
+data Flight = Flight {message :: Message, sent :: Frame, written :: ByteString, attempt :: Int, refused :: Bool}
 
 initialState :: State
 initialState = State Map.empty Nothing
@@ -81,7 +83,8 @@ data Failure
     NoAnswer
   | -- | A @DUH@ to this frame (TX-04).
     Unable Frame
-  | -- | A @NAK@ after the last attempt.
+  | -- | A @NAK@ to the last attempt, or to an earlier one when no attempt
+    -- was acknowledged.
     Negative
   | -- | The message cannot be written as a frame.
     Unwritable Refusal
@@ -95,12 +98,12 @@ step :: Settings -> UTCTime -> ByteString -> State -> Input -> (State, [Action])
 step settings clock random state = \case
   NewMessage message'
     | Just _ <- flight state -> (state, [Failed Busy])
-    | otherwise -> send state message' (numberFor message') clock 1
+    | otherwise -> send state message' (numberFor message') clock 1 False
   Timeout -> case flight state of
     Just current
       | attempt current < attempts settings ->
           (state {flight = Just current {attempt = attempt current + 1}}, [Transmit (written current)])
-      | otherwise -> (state {flight = Nothing}, [Failed NoAnswer])
+      | otherwise -> (state {flight = Nothing}, [Failed (if refused current then Negative else NoAnswer)])
     Nothing -> (state, [])
   Answer bytes -> case flight state of
     Just current ->
@@ -127,18 +130,19 @@ step settings clock random state = \case
                     (sequence (address (sent current)))
                     (maybe clock timestampTime (timestamp answer))
                     (attempt current + 1)
+                    True
               | otherwise -> (done, [Failed Negative])
             Ack | matches -> (done, [Succeeded decoded])
             Rsp | matches && supervision (sent current) -> (done, [Succeeded decoded])
             Duh | matches -> (done, [Failed (Unable (sent current))])
             _ -> (state, [])
-    send base message' number time attempt' =
+    send base message' number time attempt' refused' =
       let frame' = stamped time ((template message') {address = (address (template message')) {sequence = number}})
        in case encode (sealing message') random frame' of
             Left refusal -> (base {flight = Nothing}, [Failed (Unwritable refusal)])
             Right bytes ->
               ( base
-                  { flight = Just (Flight message' frame' bytes attempt')
+                  { flight = Just (Flight message' frame' bytes attempt' refused')
                   , lastSequences = remember frame' (lastSequences base)
                   }
               , [Transmit bytes]

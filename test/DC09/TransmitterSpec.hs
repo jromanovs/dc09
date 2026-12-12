@@ -79,9 +79,9 @@ spec = do
           first `shouldSatisfy` (/= second)
           fmap stampAndSequence (opened second) `shouldBe` Right (Just (toTimestamp nakTime), 1)
         other -> fmap describe' other `shouldBe` ["send", "send"]
-    it "TX-03 counts the attempt after a NAK under TX-02" $
+    it "TX-03 counts the attempt after a NAK under TX-02; CLI-07 a NAK then silence fails as negative" $
       kinds (run [NewMessage (encryptedEvent "1234"), Answer (nak nakTime), Timeout, Timeout])
-        `shouldBe` ["send", "send", "send", "failed: no answer"]
+        `shouldBe` ["send", "send", "send", "failed: Negative"]
   describe "answers" $ do
     it "TX-04 reports a DUH as a failure with the frame that was refused" $
       kinds (run [NewMessage (event "1234"), Answer (unable "1234" 1)])

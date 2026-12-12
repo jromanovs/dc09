@@ -586,7 +586,7 @@ failureOutcome :: Failure -> (Outcome, Text)
 failureOutcome = \case
   NoAnswer -> (Exit.Silence, "no answer after the last attempt")
   Unable _ -> (Exit.Refused, "the receiver answered DUH")
-  Negative -> (Exit.Refused, "the receiver answered NAK to the last attempt")
+  Negative -> (Exit.Refused, "the receiver answered NAK and no attempt was acknowledged")
   Unwritable refusal -> (Exit.Arguments, "the message cannot be written as a frame: " <> Text.pack (show refusal))
   Busy -> (Exit.Internal, "a message is already in flight")
 
