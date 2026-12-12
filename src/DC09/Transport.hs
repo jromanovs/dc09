@@ -8,6 +8,7 @@ module DC09.Transport (Protocol (..), protocolName, Endpoint (..), parseEndpoint
 import Data.Char (isDigit)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Text.Read (readMaybe)
 
 data Protocol = Tcp | Udp
   deriving (Eq, Show)
@@ -38,4 +39,8 @@ parseEndpoint given = case Text.breakOnEnd ":" text of
           Just inner
       | not (Text.null candidate) && not (":" `Text.isInfixOf` candidate) = Just candidate
       | otherwise = Nothing
-    validPort number = not (Text.null number) && Text.all isDigit number && Text.compareLength number 5 /= GT
+    validPort number =
+      not (Text.null number)
+        && Text.all isDigit number
+        && Text.compareLength number 5 /= GT
+        && maybe False (\value -> value >= 1 && value <= (65535 :: Int)) (readMaybe (Text.unpack number))

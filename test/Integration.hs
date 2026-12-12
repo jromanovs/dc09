@@ -65,6 +65,15 @@ spec = do
         dc09With (inputs [("frame.txt", plainFrame <> "\n")]) ["decode", "--file", "frame.txt"]
       (fromInput, fromFile) `shouldBe` (ExitSuccess, ExitSuccess)
       out `shouldSatisfy` mentions ["SIA-DCS"]
+    it "CLI-01 drops a line feed after the frame in hexadecimal text as in bytes" $ do
+      (code, out, _) <- dc09 [] ["decode", "--hex", Char8.unpack (encodeHex (plainFrame <> "\n"))]
+      (code, mentions ["SIA-DCS"] out) `shouldBe` (ExitSuccess, True)
+    it "CLI-07 decode exits with 0 for a NAK or DUH frame it reads" $ do
+      results <-
+        traverse
+          (\bytes -> dc09 [] ["decode", Char8.unpack bytes])
+          [wrap "\"DUH\"0001L0#1234[]", wrap "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026"]
+      fmap (\(code, _, _) -> code) results `shouldBe` [ExitSuccess, ExitSuccess]
     it "CLI-01 decrypts the frame first when a key is named" $ do
       (code, out, _) <- dc09 keyring ["decode", "--key", "panel", Char8.unpack encryptedFrame]
       code `shouldBe` ExitSuccess
@@ -93,8 +102,10 @@ spec = do
           , ["send", "127.0.0.1:1", "--account", "12"]
           , ["frobnicate"]
           , ["check", "127.0.0.1:1", "--account", "1234", "--receiver", "0"]
+          , ["probe", "127.0.0.1:99999", "--account", "1234"]
+          , ["probe", "127.0.0.1:0", "--account", "1234"]
           ]
-      fmap (\(code, _, _) -> code) results `shouldBe` replicate 5 (ExitFailure 2)
+      fmap (\(code, _, _) -> code) results `shouldBe` replicate 7 (ExitFailure 2)
     it "CLI-07 exits with 2 on an account or data with a character the frame cannot carry" $ do
       results <-
         traverse

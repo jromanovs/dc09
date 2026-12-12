@@ -542,9 +542,15 @@ decodeCommand environment format' options = do
   where
     bytesOf raw
       | hexadecimal options =
-          maybe (Left "hexadecimal digits expected") Right (decodeHex (Char8.filter (not . isSpace) raw))
-      | "\r\n" `ByteString.isSuffixOf` raw = Right (ByteString.dropEnd 1 raw)
-      | otherwise = Right raw
+          maybe
+            (Left "hexadecimal digits expected")
+            (Right . withoutLineFeed)
+            (decodeHex (Char8.filter (not . isSpace) raw))
+      | otherwise = Right (withoutLineFeed raw)
+    -- A frame ended by carriage return and line feed, as a file holds it.
+    withoutLineFeed bytes
+      | "\r\n" `ByteString.isSuffixOf` bytes = ByteString.dropEnd 1 bytes
+      | otherwise = bytes
 
 -- | The frame a message starts from: a test report unless data is given.
 templateOf :: Target -> Kind -> Maybe ByteString -> Frame
