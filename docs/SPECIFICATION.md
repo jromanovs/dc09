@@ -147,7 +147,10 @@ answer, or no answer, with the decoded frame or the refusal for printing.
 - **RCV-08** A plain frame with a right checksum that the decoder refuses
   for another reason (FRM-03, FRM-04, FRM-06, FRM-09, TIM-01) gets `DUH`
   when its sequence and account can be read, and no answer otherwise. The
-  standard does not settle this case; the rule follows 5.6.2.3.
+  `DUH` repeats the address as it was read, also when it is out of range:
+  an account of 2 digits, a receiver number on an event, a prefix of 7
+  digits. The standard does not settle this case; the rule follows
+  5.6.2.3.
 - **RCV-09** A plain event for an account that has a key gets `DUH`,
   unless the settings allow plain events for that account. The standard
   does not settle this case.
