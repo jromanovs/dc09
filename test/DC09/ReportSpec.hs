@@ -45,9 +45,22 @@ spec = do
               labels judged' verdict' =
                 fmap
                   (Text.strip . Text.take 14)
-                  (drop 1 (render (Plain NoColour) (caseRecord context (caseOf "CHK-13" judged') [exchange] verdict')))
+                  ( drop
+                      1
+                      (render (Plain NoColour) (caseRecord context (caseOf "CHK-13" judged') [exchange] Nothing verdict'))
+                  )
           (labels False (Reported "no answer"), labels True Passed)
             `shouldBe` (["sent", "dc09 answers", "received", "reported: no"], ["sent", "expected", "received", "passed"])
+    it "CHK-11 prints the difference of the receiver's clock in text and JSON" $
+      case makeHexNumber "1234" of
+        Nothing -> expectationFailure "1234 is not an account"
+        Just account' -> do
+          let context = Context Tcp account' account' Nothing []
+              record = caseRecord context (caseOf "CHK-11" True) [exchange] (Just 3.25) Passed
+          ( filter ("clock" `Text.isInfixOf`) (render (Plain NoColour) record)
+            , "\"clockDifferenceMs\":3250" `Text.isInfixOf` mconcat (render Json record)
+            )
+            `shouldBe` (["  clock         receiver ahead by 3250 ms"], True)
   describe "colour" $ do
     it "CLI-06 colours the verdicts: passed green, failed red, reported yellow, not run dim" $
       take 1 (render (Plain AnsiColour) (checkSummary results))
@@ -64,7 +77,7 @@ spec = do
         Nothing -> expectationFailure "1234 is not an account"
         Just account' -> do
           let context = Context Tcp account' account' Nothing []
-              verdictLine (case', verdict') = drop 1 (render (Plain AnsiColour) (caseRecord context case' [] verdict'))
+              verdictLine (case', verdict') = drop 1 (render (Plain AnsiColour) (caseRecord context case' [] Nothing verdict'))
           ( concatMap verdictLine results
             , fmap (Text.takeWhile (/= ' ')) (drop 1 (render (Plain AnsiColour) (checkSummary results)))
             )

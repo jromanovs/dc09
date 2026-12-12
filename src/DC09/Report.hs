@@ -65,9 +65,11 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
 import Data.List (intersperse)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Time (NominalDiffTime)
 import Prelude hiding (sequence)
 
 data Format = Plain Colour | Json
@@ -376,12 +378,13 @@ checkHeader receiver context =
     )
 
 -- | One case: the frames sent, the answers expected and received, the
--- verdict and the sections of the standard (CLI-04).
-caseRecord :: Context -> Case -> [Exchange] -> Verdict -> Record
-caseRecord context case' exchanges verdict' =
+-- difference of the receiver's clock when the case learnt it (CHK-11),
+-- the verdict and the sections of the standard (CLI-04).
+caseRecord :: Context -> Case -> [Exchange] -> Maybe NominalDiffTime -> Verdict -> Record
+caseRecord context case' exchanges clock verdict' =
   Record
     ( plain (identifier case' <> " " <> title case' <> sectionText)
-        : fmap plain (concatMap exchangeLines exchanges)
+        : fmap plain (concatMap exchangeLines exchanges <> maybeToList (fmap clockLine clock))
           <> [
                [ Piece Nothing "  "
                , Piece (Just (verdictTint verdict')) (verdictName verdict')
@@ -390,16 +393,28 @@ caseRecord context case' exchanges verdict' =
              ]
     )
     ( object
-        [ "case" .= identifier case'
-        , "title" .= title case'
-        , "sections" .= sections case'
-        , "judged" .= judged case'
-        , "exchanges" .= fmap exchangeValue exchanges
-        , "verdict" .= verdictName verdict'
-        , "detail" .= verdictDetail verdict'
-        ]
+        ( [ "case" .= identifier case'
+          , "title" .= title case'
+          , "sections" .= sections case'
+          , "judged" .= judged case'
+          , "exchanges" .= fmap exchangeValue exchanges
+          , "verdict" .= verdictName verdict'
+          , "detail" .= verdictDetail verdict'
+          ]
+            <> maybeToList (fmap (("clockDifferenceMs" .=) . milliseconds) clock)
+        )
     )
   where
+    -- Positive when the receiver's clock runs ahead of this computer's.
+    milliseconds difference' = round (difference' * 1000) :: Int
+    clockLine difference' =
+      "  "
+        <> Text.justifyLeft 14 ' ' "clock"
+        <> "receiver "
+        <> (if difference' < 0 then "behind" else "ahead")
+        <> " by "
+        <> showNumber (abs (milliseconds difference'))
+        <> " ms"
     sectionText = if null (sections case') then "" else " (" <> Text.intercalate ", " (sections case') <> ")"
     -- In a case the standard does not settle, the answer looked for is
     -- what the receiver of dc09 gives, not a rule (decision 0007).

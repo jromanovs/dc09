@@ -656,6 +656,8 @@ checkCommand environment format' options =
     emit environment format' (Report.checkHeader (Text.pack (host' <> ":" <> port')) context)
     withLink environment format' target $ \link -> do
       offset <- newIORef (0 :: NominalDiffTime)
+      -- The difference learnt in the case being run, printed with it (CHK-11).
+      learnt <- newIORef (Nothing :: Maybe NominalDiffTime)
       let awaitAnswer =
             receiveFrame link (checkTimeout options) >>= \case
               Got bytes -> pure (Just bytes)
@@ -686,7 +688,10 @@ checkCommand environment format' options =
           learn step' got = do
             clock <- now environment
             when (learnsClock step') $
-              traverse_ (\time -> writeIORef offset (diffUTCTime time clock)) (got >>= receiverClock)
+              traverse_
+                ( \time -> writeIORef offset (diffUTCTime time clock) >> writeIORef learnt (Just (diffUTCTime time clock))
+                )
+                (got >>= receiverClock)
             pure got
           acknowledgedAfter = do
             clock <- now environment
@@ -699,13 +704,15 @@ checkCommand environment format' options =
             got <- awaitAnswer
             pure (judge context (expect context (addUTCTime shift clock) bytes) got == Right ())
           runCase case' = case plan case' of
-            NotRun why -> finish case' [] (NotRunBecause why)
+            NotRun why -> finish case' [] Nothing (NotRunBecause why)
             Steps steps -> do
+              writeIORef learnt Nothing
               exchanges <- concat <$> traverse runStep steps
+              clock <- readIORef learnt
               acknowledged <- acknowledgedAfter
-              finish case' exchanges (verdict (judged case') exchanges acknowledged)
-          finish case' exchanges verdict' =
-            emit environment format' (Report.caseRecord context case' exchanges verdict')
+              finish case' exchanges clock (verdict (judged case') exchanges acknowledged)
+          finish case' exchanges clock verdict' =
+            emit environment format' (Report.caseRecord context case' exchanges clock verdict')
               >> pure (case', verdict')
       results <- traverse runCase (cases context)
       emit environment format' (Report.checkSummary results)

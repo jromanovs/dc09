@@ -62,7 +62,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Either (fromLeft, fromRight, lefts)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -320,8 +320,9 @@ expect context clock bytes =
 -- | Compares an answer received with the answer expected: the checksum,
 -- the token, the sequence, the receiver number, the prefix and the account;
 -- an encrypted answer must also decrypt with a key of the case, and the
--- decoder reads an encrypted frame only with its timestamp. The pad and the
--- time are not compared.
+-- decoder reads an encrypted frame only with its timestamp. A @NAK@ must
+-- carry the receiver's time and no data (RCV-04). The pad and the time are
+-- not compared.
 judge :: Context -> Maybe Frame -> Maybe ByteString -> Either Text ()
 judge context wanted got = case (wanted, got) of
   (Nothing, Nothing) -> Right ()
@@ -340,6 +341,10 @@ judge context wanted got = case (wanted, got) of
             )
       | token (frame decoded) /= token frame' || address (frame decoded) /= address frame' ->
           Left (describeFrame frame' <> " expected, " <> describeFrame (frame decoded) <> " received")
+      | kind (token frame') == Nak
+          && (isNothing (timestamp (frame decoded)) || not (ByteString.null (dataBlock (frame decoded)))) ->
+          Left
+            (describeFrame frame' <> " expected with the receiver's time and no data, another form received")
       | otherwise -> Right ()
 
 -- | The verdict of a case from its exchanges and whether the receiver

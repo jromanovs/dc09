@@ -30,10 +30,12 @@ import DC09.Frame
   , decode
   , encode
   , hexText
+  , nakAddress
   , readEnvelope
   , sequenceNumber
   )
 import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wrongChecksum)
+import DC09.Timestamp (toTimestamp)
 import DC09.Transport (Protocol (..))
 import Data.Bifunctor qualified as Bifunctor
 import Data.ByteString qualified as ByteString
@@ -170,6 +172,17 @@ spec = do
         ("with a wrong checksum received" `Text.isInfixOf`)
         (judge context (Just (ack 1)) (Just (wrongChecksum (fromRight "" (encode Nothing "" (ack 1))))))
         `shouldBe` Left True
+    it "CHK-11 an expected NAK without the receiver's time, or with data, is a difference" $
+      fmap
+        ( Bifunctor.first ("with the receiver's time and no data" `Text.isInfixOf`)
+            . judge context (Just (nak (Just stamp) ""))
+            . Just
+            . fromRight ""
+            . encode Nothing ""
+            . uncurry nak
+        )
+        [(Just stamp, ""), (Nothing, ""), (Just stamp, "x")]
+        `shouldBe` [Right (), Left True, Left True]
     it "a reported case says what happened, and fails only when NULL is not acknowledged after it" $
       (verdict False [exchange (Left "no answer")] True, verdict False [exchange (Right ())] False)
         `shouldSatisfy` \case
@@ -216,3 +229,5 @@ spec = do
         []
         Nothing
     exchange = Exchange "" Nothing Nothing
+    stamp = toTimestamp noon
+    nak stamp' data' = Frame (Token Nak False) nakAddress data' [] stamp'
