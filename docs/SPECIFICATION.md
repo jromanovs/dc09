@@ -224,7 +224,9 @@ send a frame, report success, report failure.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
   message from options (protocol, token, account, prefix, receiver number,
   data, key, timeout, attempts), sends it as a transmitter (TX-01 to
-  TX-06) and shows each frame sent, each answer and its meaning.
+  TX-06) and shows each frame sent, each answer and its meaning. A receiver
+  number of 0, which only a `NAK` carries (FRM-04), is a wrong argument of
+  `send`, `check` and `probe`.
 - **CLI-03** `dc09 listen PORT` waits on TCP and UDP as a receiver (RCV-01
   to RCV-11) and prints each frame received and the answer given.
 - **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 over the
@@ -234,7 +236,8 @@ send a frame, report success, report failure.
   It waits 5 seconds for each answer unless set. Per case it prints the
   frames sent, the answer expected, the answer received, the verdict and
   the sections of the standard; in a case the standard does not settle,
-  the answer looked for is labelled as the answer of `dc09` itself. After
+  the answer looked for is labelled as the answer of `dc09` itself. A
+  judged case in which no frame could be built fails. After
   the last case it prints the counts of the verdicts, each failed case with
   its reason, and the cases reported and not run with what they mean.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
