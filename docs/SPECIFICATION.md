@@ -312,10 +312,16 @@ sequence, the receiver number, the prefix and the account; for an
 encrypted answer also that it decrypts with the key and has a timestamp.
 The pad and the time are not compared. No answer means: over UDP, no
 datagram within the timeout; over TCP, no bytes within the timeout, or the
-connection closed without bytes. After every case a valid `NULL` is sent,
-over TCP on a new connection; if it is not acknowledged, the case fails,
-judged or not. Cases that need a key of a length the user did not give
-are "not run", with the lengths missing.
+connection closed without bytes. Before each frame sent over UDP, a
+datagram that came after its timeout is dropped, so that it is not read as
+the answer to that frame. Each frame is built, and its answer expected,
+at the moment it is sent, with the receiver's time as `check` knows it:
+when a key is given, `check` sends the first frame of CHK-11 once before
+the cases and takes the receiver's time from the `NAK`, so that CHK-10 is
+judged by the receiver's clock too. After every case a valid `NULL` is
+sent, over TCP on a new connection; if it is not acknowledged, the case
+fails, judged or not. Cases that need a key of a length the user did not
+give are "not run", with the lengths missing.
 
 Judged by the standard:
 
