@@ -63,6 +63,7 @@ import Data.Aeson.Key qualified as Key
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Char (isControl, ord)
 import Data.List (intersperse)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (maybeToList)
@@ -121,8 +122,19 @@ plain :: Text -> [Piece]
 plain text = [Piece Nothing text]
 
 render :: Format -> Record -> [Text]
-render (Plain colour) (Record lines' _) = fmap (foldMap (paint colour)) lines'
+render (Plain colour) (Record lines' _) = fmap (foldMap (paint colour . visible)) lines'
 render Json (Record _ value) = [decodeUtf8Lenient (Lazy.toStrict (Aeson.encode value))]
+
+-- | Control characters written as @\\xHH@ (CLI-06): the data of a frame
+-- comes from the sender, and in a terminal or a log a raw escape or line
+-- feed would move the cursor or start a forged line. Colour is painted
+-- after this, so its own escapes stay.
+visible :: Piece -> Piece
+visible (Piece tint text) = Piece tint (Text.concatMap escaped text)
+  where
+    escaped c
+      | isControl c = "\\x" <> windows (showHex 2 (toInteger (ord c)))
+      | otherwise = Text.singleton c
 
 paint :: Colour -> Piece -> Text
 paint AnsiColour (Piece (Just tint) text) = "\ESC[" <> tintCode tint <> "m" <> text <> "\ESC[0m"

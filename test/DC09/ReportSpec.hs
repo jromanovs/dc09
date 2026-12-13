@@ -3,7 +3,7 @@
 module DC09.ReportSpec (spec) where
 
 import DC09.Check (Case (..), Context (..), Exchange (..), Plan (..), Verdict (..))
-import DC09.Frame (makeHexNumber)
+import DC09.Frame (decode, makeHexNumber, wrap)
 import DC09.Report
   ( Colour (..)
   , ColourChoice (..)
@@ -12,6 +12,7 @@ import DC09.Report
   , caseRecord
   , checkSummary
   , chooseColour
+  , decodedRecord
   , probeRecord
   , render
   , resultRecord
@@ -23,6 +24,14 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 
 spec :: Spec
 spec = do
+  describe "text of a frame"
+    $ it
+      "CLI-06 control characters of a frame are written as \\xHH, so a frame cannot move the cursor or start a line"
+    $ do
+      let decoded = decode (const []) (wrap "\"X\"0010L0#1234[\ESC[2J\nFAKE LINE\DEL]")
+          text = mconcat (render (Plain NoColour) (decodedRecord Nothing decoded))
+      (Text.any (`elem` ['\ESC', '\n', '\DEL']) text, "\\x1B[2J\\x0AFAKE LINE\\x7F" `Text.isInfixOf` text)
+        `shouldBe` (False, True)
   describe "summary of check" $ do
     it
       "CLI-04 after the counts names each failed case with its reason, the reported and the cases not run"
