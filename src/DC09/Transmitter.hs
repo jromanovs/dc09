@@ -102,6 +102,18 @@ step settings clock random state = \case
     | otherwise -> send state message' (numberFor message') clock 1 False
   Timeout -> case flight state of
     Just current
+      -- An encrypted frame is built again with the time of this attempt
+      -- and a new pad: its first timestamp may be outside the receiver's
+      -- window by now (TX-02). A plain frame is written as before.
+      | attempt current < attempts settings
+      , encrypted (token (sent current)) ->
+          send
+            state {flight = Nothing}
+            (message current)
+            (sequence (address (sent current)))
+            clock
+            (attempt current + 1)
+            (refused current)
       | attempt current < attempts settings ->
           (state {flight = Just current {attempt = attempt current + 1}}, [Transmit (written current)])
       | otherwise -> (state {flight = Nothing}, [Failed (if refused current then Negative else NoAnswer)])

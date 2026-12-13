@@ -72,6 +72,23 @@ spec = do
       case run [NewMessage (event "1234"), Timeout] of
         [Transmit first, Transmit second] -> first `shouldBe` second
         other -> fmap describe' other `shouldBe` ["send", "send"]
+    it
+      "TX-02 builds a repeated encrypted frame again with the time of the attempt and a new pad, with the same sequence"
+      $ let later = addUTCTime 20 clock
+            actions =
+              concat
+                ( snd
+                    ( mapAccumL
+                        (\state (time, n, input) -> step defaultSettings time (ByteString.replicate 16 n) state input)
+                        initialState
+                        [(clock, 1, NewMessage (encryptedEvent "1234")), (later, 2, Timeout)]
+                    )
+                )
+         in case actions of
+              [Transmit first, Transmit second] -> do
+                first `shouldSatisfy` (/= second)
+                fmap stampAndSequence (opened second) `shouldBe` Right (Just (toTimestamp later), 1)
+              other -> fmap describe' other `shouldBe` ["send", "send"]
   describe "negative acknowledgement" $ do
     it "TX-03 builds the frame again with the time of the NAK and a new pad, with the same sequence" $
       case runRandom [NewMessage (encryptedEvent "1234"), Answer (nak nakTime)] of
