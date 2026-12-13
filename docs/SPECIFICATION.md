@@ -230,7 +230,8 @@ send a frame, report success, report failure.
   carriage return, as a text file ends, is dropped, from raw bytes and from
   hexadecimal text alike. A frame given as an
   argument, and data given to `send`, are text in Windows-1252; a
-  character it does not have is a wrong argument.
+  character it does not have is a wrong argument. A frame given both as
+  an argument and with `--file` is a wrong argument.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
   message from options (protocol, token, account, prefix, receiver number,
   data, key, timeout, attempts), sends it as a transmitter (TX-01 to
@@ -238,7 +239,10 @@ send a frame, report success, report failure.
   number of 0, which only a `NAK` carries (FRM-04), is a wrong argument of
   `send`, `check` and `probe`.
 - **CLI-03** `dc09 listen PORT` waits on TCP and UDP as a receiver (RCV-01
-  to RCV-11) and prints each frame received and the answer given.
+  to RCV-11) and prints each frame received and the answer given. A key
+  of one account is named with `--account-key ACCOUNT=NAME`: the account
+  of 3 to 16 hexadecimal digits, the name as `--key` takes it; anything
+  else is a wrong argument.
 - **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 over the
   protocol chosen, for an account the user names, with the keys the user
   names. Before the first frame it prints the receiver and the account.
@@ -262,8 +266,8 @@ send a frame, report success, report failure.
   colours when standard output is a terminal and `NO_COLOR` is unset or
   empty; `--color always` and `--color never` decide without asking. In
   colour, a passed case and an acknowledged result are green, a failed
-  one red, a reported case yellow and a case not run dim. JSON has no
-  colour. In text, a control character (code below 0x20, or 0x7F to 0x9F)
+  one red, a reported case yellow and a case not run dim; a count of
+  zero has no colour. JSON has no colour. In text, a control character (code below 0x20, or 0x7F to 0x9F)
   is written as `\xHH`, so the data of a frame cannot move the cursor or
   start a line of its own; JSON escapes such characters itself.
 - **CLI-07** Exit codes:
@@ -312,8 +316,10 @@ Judged by the standard:
 - **CHK-05** Account of 16 hexadecimal digits with no receiver number and
   a prefix of six digits, then an account of three digits: each
   acknowledged (5.5.1.6, C.2.3.8).
-- **CHK-06** Checksum and account in lower-case hexadecimal: acknowledged
-  (5.4.7).
+- **CHK-06** Checksum and address, the account among it, in lower-case
+  hexadecimal: acknowledged (5.4.7). An account of digits only has no
+  letters to lower; the title of the case then says that only the
+  checksum is in lower case.
 - **CHK-07** Events with sequences `9999` and `0001`: each answer repeats
   its sequence (5.5.1.5, C.2.3.7).
 - **CHK-08** Wrong checksum: no answer (5.6.2.2, C.2.3.5).
@@ -341,8 +347,9 @@ Not settled by the standard; "reported" with what happened, not judged:
 - **CHK-17** An encrypted frame sent again, unchanged, after it was
   acknowledged and within the window.
 - **CHK-18** A plain event for an account that has a key.
-- **CHK-19** Over TCP: two frames in one segment, and one frame split over
-  two segments sent one second apart.
+- **CHK-19** Over TCP: two frames in one write, and one frame in two
+  writes one second apart. Only the writes are controlled: TCP may join
+  or split segments on the way.
 - **CHK-20** Over UDP: a valid frame followed by 100 bytes in the same
   datagram, and a datagram of 8,192 bytes.
 
