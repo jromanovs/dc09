@@ -7,6 +7,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (bracket)
 import Control.Monad (void)
 import DC09.CLI (Environment (..), run, systemEnvironment)
@@ -33,6 +34,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeLatin1, encodeUtf8)
 import GHC.Clock (getMonotonicTime)
 import System.Exit (ExitCode (..))
+import System.Timeout (timeout)
 import Test.Hspec (Spec, around, describe, hspec, it, shouldBe, shouldSatisfy)
 
 main :: IO ()
@@ -252,6 +254,23 @@ spec = do
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
       (length (identifiers specification), untested specification sources) `shouldBe` (69, [])
+  describe "listener whose output fails" $
+    it "CLI-03 listen answers a frame although its output fails, says so and ends with exit 1" $ do
+      port <- freePort
+      (environment, out, err, _) <- program [] Map.empty
+      ended <- newEmptyMVar
+      let broken line
+            | "received" `Text.isInfixOf` line = ioError (userError "standard output is closed")
+            | otherwise = say environment line
+      bracket (forkIO (run environment {say = broken} ["listen", show port] >>= putMVar ended)) killThread $ \_ -> do
+        _ <- waitUntil (mentions ["listening"] <$> readIORef out) (50 :: Int)
+        opened <- openLink 2 Udp (Endpoint "127.0.0.1" (show port))
+        answered <- case opened of
+          Right link -> (sendBytes link nullFrame >> receiveFrame link 2) <* closeLink link
+          Left _ -> pure Quiet
+        code <- timeout 5000000 (takeMVar ended)
+        said <- readIORef err
+        (isAnswer answered, code, mentions ["output"] said) `shouldBe` (True, Just (ExitFailure 1), True)
   describe "no receiver" $ do
     it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
       port <- freePort
@@ -377,11 +396,13 @@ withListener test = attempt (5 :: Int) []
       , "--allow-plain"
       , "1234"
       ]
-    waitFor heard tries = do
-      said <- readIORef heard
-      if mentions ["listening"] said
-        then pure True
-        else if tries <= 0 then pure False else threadDelay 100000 >> waitFor heard (tries - 1)
+    waitFor heard = waitUntil (mentions ["listening"] <$> readIORef heard)
+
+-- | Whether the condition held within the number of tries, 0.1 second apart.
+waitUntil :: IO Bool -> Int -> IO Bool
+waitUntil condition tries = do
+  held <- condition
+  if held || tries <= 0 then pure held else threadDelay 100000 >> waitUntil condition (tries - 1)
 
 dc09 :: [(Text, Text)] -> [String] -> IO (ExitCode, [Text], [Text])
 dc09 keys' = dc09With (keys', Map.empty)

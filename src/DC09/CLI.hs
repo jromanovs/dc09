@@ -663,11 +663,21 @@ listenCommand environment format' options =
               clock <- now environment
               random <- randomBytes environment 16
               let reception = receive settings clock random bytes
-              emit environment format' (Report.heardRecord protocol' peer names reception)
-              pure (snd <$> answer reception)
+              -- The answer is sent before the line is printed, so that
+              -- output that blocks or fails does not hold it back.
+              pure
+                ( snd <$> answer reception
+                , emit environment format' (Report.heardRecord protocol' peer names reception)
+                )
         served <-
-          serve (port options) 60 (emit environment format' (Report.listeningRecord (port options))) handler
-        either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) served
+          try
+            (serve (port options) 60 (emit environment format' (Report.listeningRecord (port options))) handler)
+        case served of
+          Left failure -> do
+            complain environment ("the output cannot be written: " <> Text.pack (show (failure :: IOException)))
+            pure Exit.Internal
+          Right opened ->
+            either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) opened
 
 checkCommand :: Environment -> Format -> CheckOptions -> IO Outcome
 checkCommand environment format' options =

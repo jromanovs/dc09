@@ -1,5 +1,7 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
+{-# LANGUAGE TupleSections #-}
 
 -- | TCP and UDP sockets (SPECIFICATION.md, RCV-11, TX-06; decision 0003).
 -- The only module that knows the network library.
@@ -14,24 +16,27 @@ module DC09.Network
   , freePort
   ) where
 
-import Control.Concurrent (forkFinally, forkIO)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent (forkFinally, forkIO, threadDelay)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar)
 import Control.Exception
   ( IOException
+  , SomeAsyncException
   , SomeException
   , bracket
   , bracketOnError
-  , finally
+  , fromException
+  , mask
   , throwIO
   , try
   )
-import Control.Monad (forever, unless, void, when)
+import Control.Monad (unless, void, when)
 import DC09.Stream (splitFrames)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
-import Data.IORef (IORef, atomicWriteIORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', atomicWriteIORef, newIORef, readIORef, writeIORef)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (NominalDiffTime)
@@ -176,68 +181,101 @@ forget link = do
   writeIORef (pending link) ByteString.empty
 
 -- | Waits on TCP and UDP on the port of every IPv4 address, calls the
--- handler with each frame and sends its answer. A TCP connection stays
--- open for further frames and is closed after the idle time (RCV-11).
--- 'Left' when a port cannot be opened.
+-- handler with each frame, sends the answer it gives and then runs the
+-- report it gives. A TCP connection stays open for further frames and is
+-- closed after the idle time (RCV-11). 'Left' when a port cannot be
+-- opened. A report that fails ends 'serve' with its exception, after the
+-- answer was sent (CLI-03); an error of a single connection or datagram
+-- does not.
 serve ::
   Int ->
   NominalDiffTime ->
   IO () ->
-  (Protocol -> Text -> ByteString -> IO (Maybe ByteString)) ->
+  (Protocol -> Text -> ByteString -> IO (Maybe ByteString, IO ())) ->
   IO (Either Text ())
-serve port' idle ready handler = do
-  opened <- try ((,) <$> bound Stream <*> bound Datagram)
+serve port' idle ready handler = mask $ \restore -> do
+  opened <- try (bracketOnError (bound Stream) close (\tcp -> (tcp,) <$> bound Datagram))
   case opened of
     Left failure -> pure (Left ("cannot open port " <> Text.pack (show port') <> ": " <> describe failure))
     Right (tcp, udp) -> do
       stopped <- newIORef False
-      Right
-        <$> ( (ready >> waiting stopped tcp udp)
-                `finally` (atomicWriteIORef stopped True >> close tcp >> close udp)
-            )
+      clients <- newIORef (0 :: Int, Map.empty)
+      ended <- newEmptyMVar
+      result <- try (restore (ready >> waiting stopped clients ended tcp udp))
+      -- Closing the sockets ends the threads that read them, the
+      -- connections accepted included.
+      atomicWriteIORef stopped True
+      close tcp >> close udp
+      readIORef clients >>= traverse_ close . snd
+      either throwIO (pure . Right) (result :: Either SomeException ())
   where
-    -- The sockets are read by threads of their own, and this one waits
-    -- for the end of the thread that accepts connections (see 'reading'):
-    -- when 'serve' is stopped, closing the sockets ends both threads.
-    waiting stopped tcp udp = do
-      _ <- forkIO (datagrams stopped udp)
-      ended <- background (connections tcp)
-      takeMVar ended >>= either throwIO pure
+    waiting stopped clients ended tcp udp = do
+      _ <- forkIO (datagrams stopped ended udp)
+      _ <- forkIO (connections stopped clients ended tcp)
+      takeMVar ended >>= throwIO
     bound kind = bracketOnError (socket AF_INET kind defaultProtocol) close $ \socket' -> do
       setSocketOption socket' ReuseAddr 1
       bind socket' (SockAddrInet (fromIntegral port') everyAddress)
       when (kind == Stream) (listen socket' 64)
       pure socket'
-    connections tcp = forever $ do
-      (client, peer) <- accept tcp
-      void (forkFinally (talk client (Text.pack (show peer))) (const (close client)))
-    talk client peer = do
+    -- An error of accept, such as no descriptor left, is waited out:
+    -- connections already open go on, and so does the receiver.
+    connections stopped clients ended tcp = do
+      accepted <- try (accept tcp)
+      case accepted of
+        Left (_ :: IOException) -> do
+          done <- readIORef stopped
+          unless done (threadDelay 100000 >> connections stopped clients ended tcp)
+        Right (client, peer) -> do
+          number <-
+            atomicModifyIORef' clients (\(next, open) -> ((next + 1, Map.insert next client open), next))
+          done <- readIORef stopped
+          when done (close client)
+          void $
+            forkFinally
+              (talk ended client (Text.pack (show peer)))
+              ( const
+                  (atomicModifyIORef' clients (\(next, open) -> ((next, Map.delete number open), ())) >> close client)
+              )
+          connections stopped clients ended tcp
+    talk ended client peer = do
       received <- reading True client
-      conversation client received peer ByteString.empty
-    conversation client received peer kept = do
+      conversation ended client received peer ByteString.empty
+    conversation ended client received peer kept = do
       got <- timeout (micro idle) (takeMVar received)
       case got of
         Just (Just bytes) -> do
           let (frames, rest) = splitFrames (kept <> bytes)
-          traverse_ (answerWith (sendAll client) Tcp peer) frames
-          conversation client received peer rest
+          traverse_ (answerWith ended (sendAll client) Tcp peer) frames
+          conversation ended client received peer rest
         _ -> pure ()
-    datagrams stopped udp = do
+    datagrams stopped ended udp = do
       got <- try (recvFrom udp 65536)
       case got of
         Right (bytes, peer) -> do
           answerWith
+            ended
             (\answer -> void (try (sendAllTo udp answer peer) :: IO (Either IOException ())))
             Udp
             (Text.pack (show peer))
             bytes
-          datagrams stopped udp
-        Left (_ :: IOException) -> readIORef stopped >>= \done -> unless done (datagrams stopped udp)
-    answerWith reply protocol' peer frame = do
-      answered <- try (handler protocol' peer frame)
+          datagrams stopped ended udp
+        Left (_ :: IOException) -> readIORef stopped >>= \done -> unless done (datagrams stopped ended udp)
+    answerWith ended reply protocol' peer frame = do
+      answered <- synchronously (handler protocol' peer frame)
       case answered of
-        Right answer -> traverse_ reply answer
-        Left (_ :: SomeException) -> pure ()
+        Right (answer, report) -> do
+          traverse_ reply answer
+          synchronously report >>= either (void . tryPutMVar ended) pure
+        Left _ -> pure ()
+
+-- | The action's exception, unless it is asynchronous, such as 'timeout'
+-- or 'killThread' send: those are thrown on, so that the thread ends.
+synchronously :: IO a -> IO (Either SomeException a)
+synchronously action =
+  try action >>= \case
+    Left failure | Just asynchronous <- fromException failure -> throwIO (asynchronous :: SomeAsyncException)
+    other -> pure other
 
 -- | Reads the socket in a thread of its own and hands over each piece:
 -- 'Nothing' at the end of a TCP stream, or on an error, after which a UDP
