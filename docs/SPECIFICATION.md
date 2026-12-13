@@ -254,7 +254,9 @@ send a frame, report success, report failure.
   empty; `--color always` and `--color never` decide without asking. In
   colour, a passed case and an acknowledged result are green, a failed
   one red, a reported case yellow and a case not run dim. JSON has no
-  colour.
+  colour. In text, a control character (code below 0x20, or 0x7F to 0x9F)
+  is written as `\xHH`, so the data of a frame cannot move the cursor or
+  start a line of its own; JSON escapes such characters itself.
 - **CLI-07** Exit codes:
   - `0`: success; for `check`, every judged case passed and the receiver
     answered after every case; for `decode`, a frame read with a right
