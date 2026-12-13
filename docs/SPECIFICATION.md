@@ -244,7 +244,10 @@ send a frame, report success, report failure.
   to RCV-11) and prints each frame received and the answer given. A key
   of one account is named with `--account-key ACCOUNT=NAME`: the account
   of 3 to 16 hexadecimal digits, the name as `--key` takes it; anything
-  else is a wrong argument.
+  else is a wrong argument. Each answer is sent before its line is
+  printed; when the output cannot be written, `listen` says so on standard
+  error and ends. An error of one connection or datagram, or of accepting
+  a connection, does not end it.
 - **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 over the
   protocol chosen, for an account the user names, with the keys the user
   names. Before the first frame it prints the receiver and the account.
@@ -276,7 +279,8 @@ send a frame, report success, report failure.
   - `0`: success; for `check`, every judged case passed and the receiver
     answered after every case; for `decode`, a frame read with a right
     checksum, whatever its token, `NAK` and `DUH` included;
-  - `1`: an internal fault of the program;
+  - `1`: an internal fault of the program, or output `listen` cannot
+    write;
   - `2`: wrong arguments, a port outside 1 to 65535 among them, or a port
     that cannot be opened;
   - `3`: a refused frame, a negative or unable acknowledgement (also a
