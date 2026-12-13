@@ -14,15 +14,24 @@ module DC09.Network
   , freePort
   ) where
 
-import Control.Concurrent (forkFinally, forkIO, killThread)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, finally, try)
-import Control.Monad (forever, void, when)
+import Control.Concurrent (forkFinally, forkIO)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception
+  ( IOException
+  , SomeException
+  , bracket
+  , bracketOnError
+  , finally
+  , throwIO
+  , try
+  )
+import Control.Monad (forever, unless, void, when)
 import DC09.Stream (splitFrames)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicWriteIORef, newIORef, readIORef, writeIORef)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (NominalDiffTime)
@@ -59,9 +68,12 @@ data Link = Link
   , endpoint :: Endpoint
   , patience :: NominalDiffTime
   -- ^ How long a connection may take to open.
-  , connection :: IORef (Maybe Socket)
+  , connection :: IORef (Maybe Open)
   , pending :: IORef ByteString
   }
+
+-- | An open socket and what its reader has received (see 'reading').
+data Open = Open Socket (MVar (Maybe ByteString))
 
 data Received = Got ByteString | Quiet | Closed
   deriving (Eq, Show)
@@ -74,9 +86,13 @@ openLink patience' protocol' endpoint' = do
   opened <- connectTo patience' protocol' endpoint'
   case opened of
     Left why -> pure (Left why)
-    Right socket' ->
+    Right socket' -> do
+      open <- opening protocol' socket'
       Right
-        <$> (Link protocol' endpoint' patience' <$> newIORef (Just socket') <*> newIORef ByteString.empty)
+        <$> (Link protocol' endpoint' patience' <$> newIORef (Just open) <*> newIORef ByteString.empty)
+
+opening :: Protocol -> Socket -> IO Open
+opening protocol' socket' = Open socket' <$> reading (protocol' == Tcp) socket'
 
 connectTo :: NominalDiffTime -> Protocol -> Endpoint -> IO (Either Text Socket)
 connectTo patience' protocol' (Endpoint host' port') = do
@@ -92,8 +108,13 @@ connectTo patience' protocol' (Endpoint host' port') = do
       left <- (deadline -) <$> getMonotonicTime
       attempt <-
         try $ bracketOnError (openSocket address) close $ \socket' -> do
-          connected <- timeout (micro (realToFrac left)) (connect socket' (addrAddress address))
-          maybe (close socket' >> pure Nothing) (const (pure (Just socket'))) connected
+          result <- background (connect socket' (addrAddress address))
+          connected <- timeout (micro (realToFrac left)) (takeMVar result)
+          case connected of
+            -- Closing the socket ends the call left waiting.
+            Nothing -> close socket' >> pure Nothing
+            Just (Left failure) -> throwIO failure
+            Just (Right ()) -> pure (Just socket')
       case attempt of
         Right (Just socket') -> pure (Right socket')
         Right Nothing -> first deadline rest
@@ -103,15 +124,18 @@ connectTo patience' protocol' (Endpoint host' port') = do
 sendBytes :: Link -> ByteString -> IO (Either Text ())
 sendBytes link bytes = do
   current <- readIORef (connection link)
-  socket' <- maybe (connectTo (patience link) (protocol link) (endpoint link)) (pure . Right) current
-  case socket' of
+  opened <- maybe reopened (pure . Right) current
+  case opened of
     Left why -> pure (Left why)
-    Right open -> do
+    Right open@(Open socket' _) -> do
       writeIORef (connection link) (Just open)
-      sent <- try (sendAll open bytes)
+      sent <- try (sendAll socket' bytes)
       case sent of
         Right () -> pure (Right ())
         Left failure -> forget link >> pure (Left ("cannot send: " <> describe failure))
+  where
+    reopened =
+      connectTo (patience link) (protocol link) (endpoint link) >>= traverse (opening (protocol link))
 
 -- | The next frame from the receiver within the time: over UDP one
 -- datagram, over TCP the bytes up to the end of a frame (RCV-11).
@@ -121,16 +145,11 @@ receiveFrame link limit = do
   current <- readIORef (connection link)
   case current of
     Nothing -> pure Closed
-    Just socket' -> case protocol link of
-      Udp -> do
-        got <- try (timeout (micro limit) (recv socket' 65536))
-        pure $ case got of
-          Right (Just bytes) -> Got bytes
-          Right Nothing -> Quiet
-          Left (_ :: IOException) -> Closed
-      Tcp -> stream socket' deadline
+    Just (Open _ received) -> case protocol link of
+      Udp -> maybe Quiet (maybe Closed Got) <$> timeout (micro limit) (takeMVar received)
+      Tcp -> stream received deadline
   where
-    stream socket' deadline = do
+    stream received deadline = do
       kept <- readIORef (pending link)
       case splitFrames kept of
         (frame : others, rest) -> writeIORef (pending link) (mconcat others <> rest) >> pure (Got frame)
@@ -140,13 +159,11 @@ receiveFrame link limit = do
           if now >= deadline
             then pure Quiet
             else do
-              got <- try (timeout (micro (realToFrac (deadline - now))) (recv socket' 4096))
+              got <- timeout (micro (realToFrac (deadline - now))) (takeMVar received)
               case got of
-                Right Nothing -> pure Quiet
-                Right (Just bytes)
-                  | ByteString.null bytes -> forget link >> pure Closed
-                  | otherwise -> writeIORef (pending link) (rest <> bytes) >> stream socket' deadline
-                Left (_ :: IOException) -> forget link >> pure Closed
+                Nothing -> pure Quiet
+                Just Nothing -> forget link >> pure Closed
+                Just (Just bytes) -> writeIORef (pending link) (rest <> bytes) >> stream received deadline
 
 closeLink :: Link -> IO ()
 closeLink = forget
@@ -154,7 +171,7 @@ closeLink = forget
 forget :: Link -> IO ()
 forget link = do
   current <- readIORef (connection link)
-  traverse_ close current
+  traverse_ (\(Open socket' _) -> close socket') current
   writeIORef (connection link) Nothing
   writeIORef (pending link) ByteString.empty
 
@@ -172,12 +189,20 @@ serve port' idle ready handler = do
   opened <- try ((,) <$> bound Stream <*> bound Datagram)
   case opened of
     Left failure -> pure (Left ("cannot open port " <> Text.pack (show port') <> ": " <> describe failure))
-    Right (tcp, udp) ->
+    Right (tcp, udp) -> do
+      stopped <- newIORef False
       Right
-        <$> ( (ready >> bracket (forkIO (datagrams udp)) killThread (const (connections tcp)))
-                `finally` (close tcp >> close udp)
+        <$> ( (ready >> waiting stopped tcp udp)
+                `finally` (atomicWriteIORef stopped True >> close tcp >> close udp)
             )
   where
+    -- The sockets are read by threads of their own, and this one waits
+    -- for the end of the thread that accepts connections (see 'reading'):
+    -- when 'serve' is stopped, closing the sockets ends both threads.
+    waiting stopped tcp udp = do
+      _ <- forkIO (datagrams stopped udp)
+      ended <- background (connections tcp)
+      takeMVar ended >>= either throwIO pure
     bound kind = bracketOnError (socket AF_INET kind defaultProtocol) close $ \socket' -> do
       setSocketOption socket' ReuseAddr 1
       bind socket' (SockAddrInet (fromIntegral port') everyAddress)
@@ -185,31 +210,60 @@ serve port' idle ready handler = do
       pure socket'
     connections tcp = forever $ do
       (client, peer) <- accept tcp
-      void
-        (forkFinally (conversation client (Text.pack (show peer)) ByteString.empty) (const (close client)))
-    conversation client peer kept = do
-      got <- try (timeout (micro idle) (recv client 4096))
-      case got :: Either IOException (Maybe ByteString) of
-        Right (Just bytes) | not (ByteString.null bytes) -> do
+      void (forkFinally (talk client (Text.pack (show peer))) (const (close client)))
+    talk client peer = do
+      received <- reading True client
+      conversation client received peer ByteString.empty
+    conversation client received peer kept = do
+      got <- timeout (micro idle) (takeMVar received)
+      case got of
+        Just (Just bytes) -> do
           let (frames, rest) = splitFrames (kept <> bytes)
           traverse_ (answerWith (sendAll client) Tcp peer) frames
-          conversation client peer rest
+          conversation client received peer rest
         _ -> pure ()
-    datagrams udp = forever $ do
+    datagrams stopped udp = do
       got <- try (recvFrom udp 65536)
       case got of
-        Right (bytes, peer) ->
+        Right (bytes, peer) -> do
           answerWith
             (\answer -> void (try (sendAllTo udp answer peer) :: IO (Either IOException ())))
             Udp
             (Text.pack (show peer))
             bytes
-        Left (_ :: IOException) -> pure ()
+          datagrams stopped udp
+        Left (_ :: IOException) -> readIORef stopped >>= \done -> unless done (datagrams stopped udp)
     answerWith reply protocol' peer frame = do
       answered <- try (handler protocol' peer frame)
       case answered of
         Right answer -> traverse_ reply answer
         Left (_ :: SomeException) -> pure ()
+
+-- | Reads the socket in a thread of its own and hands over each piece:
+-- 'Nothing' at the end of a TCP stream, or on an error, after which a UDP
+-- socket is read on. On Windows sockets block, and a thread inside a
+-- socket call takes an exception only when the call returns, so neither
+-- 'timeout' nor 'killThread' could end a wait on the socket itself; a wait
+-- on the 'MVar' they can. The reader holds at most one piece: it goes on
+-- when the piece is taken.
+reading :: Bool -> Socket -> IO (MVar (Maybe ByteString))
+reading stream' socket' = do
+  received <- newEmptyMVar
+  let next = do
+        got <- try (recv socket' (if stream' then 4096 else 65536))
+        case got :: Either IOException ByteString of
+          Right bytes | not (stream' && ByteString.null bytes) -> putMVar received (Just bytes) >> next
+          _ -> putMVar received Nothing >> unless stream' next
+  _ <- forkIO next
+  pure received
+
+-- | Runs a socket call in a thread of its own and puts its result in the
+-- 'MVar', for the reason given at 'reading'.
+background :: IO a -> IO (MVar (Either SomeException a))
+background call = do
+  result <- newEmptyMVar
+  _ <- forkIO (try call >>= putMVar result)
+  pure result
 
 -- | A TCP port that nothing listens on now.
 freePort :: IO Int
