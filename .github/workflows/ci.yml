@@ -14,6 +14,8 @@ jobs:
   checks:
     name: make all on Linux
     runs-on: ubuntu-latest
+    # A run without the cache builds the check tools from their source.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,6 +42,10 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Outside the project folder: there cabal would apply the versions
+          # of cabal.project.freeze to the tools, and hlint-3.10 cannot be
+          # built with the aeson pinned for the program.
+          cd "$RUNNER_TEMP"
           cabal install --install-method=copy --installdir="$HOME/.local/bin" \
             --overwrite-policy=always \
             fourmolu-0.19.0.1 cabal-gild-1.8.4.2 hlint-3.10 weeder-2.10.0 \
@@ -65,6 +71,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # A job takes about 15 minutes; a test that hangs ends here.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
