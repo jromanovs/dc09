@@ -44,3 +44,8 @@ Windows-1252 has no decoder in these libraries; its 27 characters between
   cost in speed; the length field limits a frame to 4,095 counted
   characters, so the cost is small.
 - `cabal-audit` checks these libraries against published advisories in CI.
+- On Windows the sockets of `network` block, and a thread inside a socket
+  call takes an exception only when the call returns, so `timeout` and
+  `killThread` cannot end the wait. `DC09.Network` therefore makes each
+  socket call in a thread of its own and waits for its result in an
+  `MVar`, on every system.
