@@ -107,15 +107,24 @@ spec = do
         `shouldSatisfy` all (maybe False (\((kind', _), (number, _, _, _), _) -> kind' == Ack && number == 0))
     it "RCV-07 an answer never contains a key, plain or encrypted" $
       withNumTests 300 $
-        property $ \(ValidFrame frame' key random') ->
+        property $ \(ValidFrame generated generatedKey random') ->
           let settings = keyed {portKeys = [testKey, otherKey]}
+              -- Either key of the port, but only the key of its own for
+              -- the account 1234.
+              usable =
+                if odd (ByteString.foldl' (+) 0 random') && account (address generated) /= hexNumber "1234"
+                  then otherKey
+                  else testKey
+              (frame', key) = known usable generated generatedKey
               given = fromRight "" (encode key random' frame')
-              answered = maybe "" snd (answer (receive settings later random given))
-           in all
-                ( \secret ->
-                    not (secret `ByteString.isInfixOf` answered) && not (secret `ByteString.isInfixOf` opened answered)
-                )
-                secrets
+              reply = answer (receive settings later random given)
+              answered = maybe "" snd reply
+           in answeredInKind frame' key (fmap fst reply)
+                && all
+                  ( \secret ->
+                      not (secret `ByteString.isInfixOf` answered) && not (secret `ByteString.isInfixOf` opened answered)
+                  )
+                  secrets
     it "RCV-08 answers a plain frame with a right checksum refused for another reason with DUH" $
       fmap
         (\(f, _) -> (kind (token f), sequenceNumber (sequence (address f)), hexText (account (address f))))
@@ -146,15 +155,20 @@ spec = do
         `shouldBe` (Just (Duh, False), Just (Ack, False))
     it "RCV-10 extended data blocks with any letter do not change the answer, and no answer is RSP" $
       withNumTests 300 $
-        property $ \(ValidFrame frame' key random') ->
+        property $ \(ValidFrame generated generatedKey random') ->
           let settings = keyed {portKeys = [testKey]}
+              (frame', key) = known testKey generated generatedKey
               withBlocks = frame' {extendedBlocks = [ExtendedBlock letter' "x" | letter' <- "KQZ"]}
               answerFor value =
                 fmap
                   (\(f, _) -> (token f, address f))
                   (answer (receive settings later random (fromRight "" (encode key random' value))))
            in kind (token frame') == Unknown "ABC-XYZ"
-                || ( answerFor withBlocks == answerFor frame' {extendedBlocks = []}
+                || ( answeredInKind
+                       frame'
+                       key
+                       (fmap (\(token', address') -> Frame token' address' "" [] Nothing) (answerFor frame'))
+                       && answerFor withBlocks == answerFor frame' {extendedBlocks = []}
                        && maybe True ((/= Rsp) . kind . fst) (answerFor frame')
                    )
   describe "stream" $ do
@@ -185,6 +199,17 @@ spec = do
         fmap snd (answer (receive plainSettings later random (first <> "\n")))
           `shouldBe` fmap snd (answer (receive plainSettings later random first))
   where
+    -- An encrypted event or supervision message must get an encrypted
+    -- answer, or a property about answers compares nothing for it.
+    -- A generated encrypted frame with a key the receiver has and a time
+    -- in its window, so that it is answered.
+    known usable frame' = \case
+      Just _ -> (frame' {timestamp = Just (toTimestamp later)}, Just usable)
+      Nothing -> (frame', Nothing)
+    answeredInKind frame' key reply =
+      isNothing key
+        || kind (token frame') `notElem` [SiaDcs, AdmCid, Null, Xnm]
+        || maybe False (encrypted . token) reply
     -- The frames a reader cuts when the stream comes in reads of the given
     -- size, each read added to the bytes kept from the one before.
     readInParts step stream =

@@ -246,9 +246,14 @@ spec = do
       said `shouldSatisfy` \lines' ->
         mentions ["NULL"] lines' && not (mentions ["SIA-DCS"] lines') && not (mentions ["ADM-CID"] lines')
     it "no output of any command carries the key, in hexadecimal or as text" $ \(port, heard) -> do
+      -- The output of each run and the arguments of its calls of security.
       outputs <-
         traverse
-          (dc09 keyring)
+          ( \arguments' -> do
+              (environment, out, err, asked) <- program keyring Map.empty
+              _ <- run environment arguments'
+              (,) <$> ((<>) <$> readIORef out <*> readIORef err) <*> readIORef asked
+          )
           [ ["decode", "--key", "k128", Char8.unpack encryptedFrame]
           , ["decode", "--key", "k128", "--format", "json", Char8.unpack encryptedFrame]
           , ["send", local port, "--account", "1234", "--key", "k256"]
@@ -260,9 +265,11 @@ spec = do
       said <- readIORef heard
       arguments <- readIORef calls
       let everything =
-            Text.toUpper (Text.unwords (said <> arguments <> concatMap (\(_, out, err) -> out <> err) outputs))
+            Text.toUpper (Text.unwords (said <> arguments <> concatMap (uncurry (<>)) outputs))
       stored `shouldBe` ExitSuccess
       arguments `shouldSatisfy` any ("add-generic-password -s dc09 -a k128 -U -w" `Text.isSuffixOf`)
+      fmap (any ("find-generic-password -s dc09 -a k" `Text.isInfixOf`) . snd) outputs
+        `shouldBe` replicate 5 True
       fmap (`Text.isInfixOf` everything) secrets `shouldBe` fmap (const False) secrets
   describe "requirements" $ do
     it "finds an identifier of SPECIFICATION.md that no test description names" $
