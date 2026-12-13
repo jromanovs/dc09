@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 
 -- | The program on sockets of the local machine (CONTRIBUTING.md, two test
 -- suites): every command through 'run', with output captured and keys
@@ -13,7 +14,7 @@ import Control.Monad (void)
 import DC09.CLI (Environment (..), run, systemEnvironment)
 import DC09.Checksum (checksum)
 import DC09.Cipher (parseKey)
-import DC09.Frame (seal, wrap)
+import DC09.Frame (makeHexNumber, seal, wrap)
 import DC09.Hex (encodeHex, showHex)
 import DC09.Keychain (Platform (..), Security (..), keychainKeys)
 import DC09.Network
@@ -26,6 +27,7 @@ import DC09.Network
   , sendBytes
   , serve
   )
+import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
 import DC09.Timestamp (parseTimestamp, timestampTime)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.Aeson (Value (..), decodeStrict)
@@ -36,10 +38,11 @@ import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isDigit, isUpper)
 import Data.Foldable (toList)
 import Data.Function ((&))
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeLatin1, encodeUtf8)
@@ -324,7 +327,7 @@ spec = do
           `shouldBe` (["*SIA-DCS", "*NULL", "*XNM"], 3)
   describe "late answer over UDP" $
     it "CHK-01 a datagram that came after the timeout is dropped before the next frame is sent" $
-      withScripted 1500000 Just $ \port -> do
+      withScripted 1500000 (pure . Just) $ \port -> do
         opened <- openLink 2 Udp (Endpoint "127.0.0.1" (show port))
         got <- case opened of
           Right link -> do
@@ -335,10 +338,54 @@ spec = do
             receiveFrame link 3 <* closeLink link
           Left _ -> pure Quiet
         got `shouldBe` Got nullFrame
+  describe "receiver that answers wrongly" $ do
+    it
+      "CLI-07 check exits with 3 when judged cases fail, against a receiver that answers DUH to every frame"
+      $ withScripted 0 (const (pure (Just (wrap "\"DUH\"0001L0#1234[]"))))
+      $ \port -> do
+        (code, out, _) <- dc09 keyring (checkArguments port "udp")
+        (code, mentions ["failed    CHK-01"] out) `shouldBe` (ExitFailure 3, True)
+    it "CLI-07 TX-04 send exits with 3 on DUH, and with 4 when the connection closes without an answer" $ do
+      runs <-
+        traverse
+          ( \given -> withResult $ \result -> withScripted 0 (const (pure given)) $ \port ->
+              dc09 [] ["send", local port, "--account", "1234", "--attempts", "1"] >>= result
+          )
+          [Just (wrap "\"DUH\"0001L0#1234[]"), Nothing]
+      fmap (fmap (\(code, _, _) -> code)) runs `shouldBe` [Just (ExitFailure 3), Just (ExitFailure 4)]
+    it "TX-05 send ignores an ACK with a wrong checksum, and a plain ACK to an encrypted frame" $ do
+      let ack = wrap "\"ACK\"0001L0#1234[]"
+          spoilt = ByteString.take 1 ack <> "0000" <> ByteString.drop 5 ack
+      runs <-
+        traverse
+          ( \(given, arguments) -> withResult $ \result -> withScripted 0 (const (pure (Just given))) $ \port ->
+              dc09 keyring (["send", local port, "--account", "1234", "--attempts", "1"] <> arguments) >>= result
+          )
+          [(spoilt, []), (ack, ["--key", "panel"]), (ack, [])]
+      fmap (fmap (\(code, _, _) -> code)) runs
+        `shouldBe` [Just (ExitFailure 4), Just (ExitFailure 4), Just ExitSuccess]
+    it "CLI-07 TX-03 send exits with 3 after a NAK followed by silence" $ do
+      answered <- newIORef False
+      let once _ = do
+            before <- atomicModifyIORef' answered (True,)
+            pure (if before then Nothing else Just (wrap "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026"))
+      withScripted 0 once $ \port -> do
+        (code, _, _) <- dc09 [] ["send", local port, "--account", "1234", "--attempts", "2"]
+        code `shouldBe` ExitFailure 3
+    it
+      "CLI-04 TX-06 check over TCP passes every judged case against a receiver that closes after each answer"
+      $ do
+        system <- systemEnvironment
+        let respond frame = do
+              clock <- now system
+              pure (snd <$> answer (receive listenerSettings clock (ByteString.replicate 16 7) frame))
+        withScripted 0 respond $ \port -> do
+          (code, out, _) <- dc09 keyring (checkArguments port "tcp")
+          (code, mentions ["failed 0"] out) `shouldBe` (ExitSuccess, True)
   describe "receiver that closes the connection"
     $ it
       "TX-02 send waits out the timeout before the next attempt when the receiver closes without an answer"
-    $ withScripted 0 (const Nothing)
+    $ withScripted 0 (const (pure Nothing))
     $ \port -> do
       start <- getMonotonicTime
       (code, _, _) <-
@@ -511,14 +558,34 @@ withListenerFrom change more test = attempt (5 :: Int) []
 -- | A receiver on a free port that answers each frame as the script says,
 -- after the delay given in microseconds, and closes a TCP connection 0.3
 -- seconds after the last bytes.
-withScripted :: Int -> (ByteString -> Maybe ByteString) -> (Int -> IO ()) -> IO ()
+withScripted :: Int -> (ByteString -> IO (Maybe ByteString)) -> (Int -> IO ()) -> IO ()
 withScripted delay script test = do
   port <- freePort
   ready <- newEmptyMVar
-  let answer _ _ frame = threadDelay delay >> pure (script frame, pure ())
-  bracket (forkIO (void (serve port 0.3 (putMVar ready ()) answer))) killThread $ \_ -> do
+  let answer' _ _ frame = threadDelay delay >> (,pure ()) <$> script frame
+  bracket (forkIO (void (serve port 0.3 (putMVar ready ()) answer'))) killThread $ \_ -> do
     started <- timeout 5000000 (takeMVar ready)
     maybe (expectationFailure "the scripted receiver did not start") (const (test port)) started
+
+-- | What the test given its result put there, if it ran.
+withResult :: ((a -> IO ()) -> IO ()) -> IO (Maybe a)
+withResult test = do
+  result <- newIORef Nothing
+  test (writeIORef result . Just)
+  readIORef result
+
+-- | The settings of the listener of 'withListener', for a receiver of the
+-- library itself.
+listenerSettings :: Settings
+listenerSettings =
+  defaultSettings
+    { accountKeys =
+        Map.fromList
+          [ (account', [key | (_, text) <- take 3 keyring, Right key <- [parseKey text]])
+          | Just account' <- [makeHexNumber "1234"]
+          ]
+    , plainAccounts = Set.fromList (foldMap pure (makeHexNumber "1234"))
+    }
 
 -- | Whether the condition held within the number of tries, 0.1 second apart.
 waitUntil :: IO Bool -> Int -> IO Bool

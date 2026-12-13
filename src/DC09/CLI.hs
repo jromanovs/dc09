@@ -11,6 +11,7 @@ module DC09.CLI
   , programInfo
   , Environment (..)
   , systemEnvironment
+  , colourFrom
   , run
   ) where
 
@@ -131,6 +132,7 @@ import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO
   ( BufferMode (..)
+  , Handle
   , hFlush
   , hIsTerminalDevice
   , hSetBuffering
@@ -166,7 +168,7 @@ systemEnvironment = do
     Environment
       { say = \line -> withMVar lock (const (Text.IO.putStrLn line >> hFlush stdout))
       , complain = withMVar lock . const . Text.IO.hPutStrLn stderr
-      , colourAllowed = allowsColour <$> hIsTerminalDevice stdout <*> lookupEnv "NO_COLOR"
+      , colourAllowed = colourFrom hIsTerminalDevice lookupEnv
       , now = getCurrentTime
       , randomBytes = getRandomBytes
       , keys = systemKeys
@@ -174,6 +176,11 @@ systemEnvironment = do
           read' <- try (if path == "-" then ByteString.getContents else ByteString.readFile path)
           pure (either (\failure -> Left (Text.pack (show (failure :: IOException)))) Right read')
       }
+
+-- | Whether standard output takes colour with @--color auto@, from
+-- whether it is a terminal and from the variable @NO_COLOR@ (CLI-06).
+colourFrom :: (Handle -> IO Bool) -> (String -> IO (Maybe String)) -> IO Bool
+colourFrom terminal variable = allowsColour <$> terminal stdout <*> variable "NO_COLOR"
 
 main :: IO ()
 main = do

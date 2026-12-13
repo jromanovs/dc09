@@ -4,20 +4,29 @@ module DC09.ReportSpec (spec) where
 
 import DC09.Check (Case (..), Context (..), Exchange (..), Plan (..), Verdict (..))
 import DC09.Frame (decode, makeHexNumber, wrap)
+import DC09.Generators (noon)
+import DC09.Receiver (defaultSettings, receive)
 import DC09.Report
   ( Colour (..)
   , ColourChoice (..)
   , Format (..)
   , allowsColour
+  , answerRecord
   , caseRecord
+  , checkHeader
   , checkSummary
   , chooseColour
   , decodedRecord
+  , heardRecord
+  , listeningRecord
   , probeRecord
+  , problemRecord
   , render
   , resultRecord
+  , sentRecord
   )
 import DC09.Transport (Protocol (..))
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
@@ -123,11 +132,37 @@ spec = do
                    , ["result \ESC[32macknowledged\ESC[0m: ACK"]
                    , ["result \ESC[31mfailed\ESC[0m: NAK"]
                    )
-    it "CLI-06 JSON and text without colour carry no escape codes" $
-      fmap
-        (any (Text.isInfixOf "\ESC"))
-        [render Json (checkSummary results), render (Plain NoColour) (checkSummary results)]
-        `shouldBe` [False, False]
+    it "CLI-06 JSON and text without colour carry no escape codes, from every kind of record" $
+      case makeHexNumber "1234" of
+        Nothing -> expectationFailure "1234 is not an account"
+        Just account' -> do
+          let context = Context Tcp account' account' Nothing []
+              frame' = wrap "\"SIA-DCS\"0001L0#1234[#1234|NRP]"
+              reception = receive defaultSettings noon (ByteString.replicate 16 0) frame'
+              records =
+                [ decodedRecord Nothing (decode (const []) frame')
+                , decodedRecord Nothing (decode (const []) "not a frame")
+                , listeningRecord 5000
+                , heardRecord Udp "127.0.0.1:5001" Nothing reception
+                , sentRecord [] 1 frame'
+                , answerRecord [] (Just frame')
+                , answerRecord [] Nothing
+                , checkHeader "127.0.0.1:5000" context
+                , checkSummary results
+                , problemRecord "no connection"
+                ]
+                  <> [resultRecord succeeded "ACK" | succeeded <- [True, False]]
+                  <> [probeRecord succeeded "ACK" 3 | succeeded <- [True, False]]
+                  <> [ caseRecord context (caseOf "CHK-01" True) [exchange] (Just 1) verdict'
+                     | verdict' <- [Passed, Failed "why", Reported "ACK", NotRunBecause "why"]
+                     ]
+              escaped =
+                [ number
+                | (number, record) <- zip [1 :: Int ..] records
+                , format' <- [Json, Plain NoColour]
+                , any (Text.isInfixOf "\ESC") (render format' record)
+                ]
+          escaped `shouldBe` []
     it "CLI-06 auto colours only where allowed; always and never do not ask" $
       [chooseColour choice allowed | choice <- [Auto, Always, Never], allowed <- [True, False]]
         `shouldBe` [AnsiColour, NoColour, AnsiColour, AnsiColour, NoColour, NoColour]

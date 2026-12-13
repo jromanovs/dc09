@@ -3,7 +3,7 @@
 
 module DC09.TransmitterSpec (spec) where
 
-import DC09.Cipher (Key)
+import DC09.Cipher (Key, decrypt)
 import DC09.Frame
   ( Address (..)
   , Decoded (..)
@@ -16,6 +16,7 @@ import DC09.Frame
   , sequenceNumber
   )
 import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wrongChecksum)
+import DC09.Hex (decodeHex)
 import DC09.Timestamp (Timestamp, toTimestamp)
 import DC09.Transmitter
   ( Action (..)
@@ -34,7 +35,7 @@ import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
 import Data.List (mapAccumL)
 import Data.Time (addUTCTime)
-import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 import Prelude hiding (sequence)
 
 spec :: Spec
@@ -87,7 +88,7 @@ spec = do
                 )
          in case actions of
               [Transmit first, Transmit second] -> do
-                first `shouldSatisfy` (/= second)
+                differentPads first second
                 fmap stampAndSequence (opened second) `shouldBe` Right (Just (toTimestamp later), 1)
               other -> fmap describe' other `shouldBe` ["send", "send"]
     it "TX-01 CLI-02 a run may start the sequence of an account at the number given" $
@@ -103,7 +104,7 @@ spec = do
     it "TX-03 builds the frame again with the time of the NAK and a new pad, with the same sequence" $
       case runRandom [NewMessage (encryptedEvent "1234"), Answer (nak nakTime)] of
         [Transmit first, Transmit second] -> do
-          first `shouldSatisfy` (/= second)
+          differentPads first second
           fmap stampAndSequence (opened second) `shouldBe` Right (Just (toTimestamp nakTime), 1)
         other -> fmap describe' other `shouldBe` ["send", "send"]
     it "TX-03 counts the attempt after a NAK under TX-02; CLI-07 a NAK then silence fails as negative" $
@@ -175,6 +176,18 @@ spec = do
       Failed NoAnswer -> "failed: no answer"
       Failed (Unable _) -> "failed: unable"
       Failed other -> "failed: " <> show other
+    -- The pads of two encrypted frames, decrypted, must differ (TX-03).
+    differentPads first second = case (padOf first, padOf second) of
+      (Just one, Just other) -> one `shouldSatisfy` (/= other)
+      _ -> expectationFailure "the pad of a frame cannot be read"
+    -- The encrypted region runs from the bracket to the carriage return
+    -- (ENC-02); the pad is what comes before the bar.
+    padOf bytes =
+      ByteString.takeWhile (/= 0x7C)
+        <$> ( decrypt testKey
+                =<< decodeHex
+                  (ByteString.takeWhile (/= 0x0D) (ByteString.drop 1 (ByteString.dropWhile (/= 0x5B) bytes)))
+            )
     opened :: ByteString -> Either String Decoded
     opened = either (Left . show) Right . decode (const [testKey :: Key])
     stampAndSequence decoded =

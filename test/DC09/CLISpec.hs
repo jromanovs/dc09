@@ -1,10 +1,12 @@
 module DC09.CLISpec (spec) where
 
-import DC09.CLI (programInfo)
+import DC09.CLI (colourFrom, programInfo)
 import Data.Char (isDigit)
+import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.List (stripPrefix)
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure, renderFailure)
 import System.Exit (ExitCode (..))
+import System.IO (stdout)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
@@ -18,6 +20,18 @@ spec =
           stripPrefix "dc09 " text `shouldSatisfy` maybe False isVersion
         Success _ -> expectationFailure "--version was parsed as a run"
         CompletionInvoked _ -> expectationFailure "--version started completion"
+    it "CLI-06 colour depends on whether standard output is a terminal and on NO_COLOR" $ do
+      asked <- newIORef []
+      let ask terminal variable =
+            colourFrom
+              (\handle -> modifyIORef asked (<> [show handle]) >> pure terminal)
+              (\name -> modifyIORef asked (<> [name]) >> pure variable)
+      answers <-
+        sequence
+          [ask terminal variable | terminal <- [True, False], variable <- [Nothing, Just "", Just "1"]]
+      names <- readIORef asked
+      (answers, take 2 names)
+        `shouldBe` ([True, True, False, False, False, False], [show stdout, "NO_COLOR"])
     it
       "CLI-03 --account-key of listen takes an account of 3 to 16 digits and a key name, and refuses anything else"
       $ fmap
