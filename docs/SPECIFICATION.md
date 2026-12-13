@@ -162,11 +162,16 @@ answer, or no answer, with the decoded frame or the refusal for printing.
   change the answer (5.5.1.8). The receiver sends no `RSP` and no key
   exchange block.
 - **RCV-11** Over TCP, frames are read from the stream: bytes before a
-  line feed are skipped, a line feed followed by another one is skipped
-  (a frame ended by carriage return and line feed leaves one, CHK-14), and
-  a frame ends at the carriage return where its length field puts it. The connection stays open for further frames and
-  is closed after 60 seconds without data, a setting. Over UDP each
-  datagram is one frame (5.3).
+  line feed are skipped, and so is a line feed not followed by a length
+  header (four hexadecimal digits, `0` and three more), such as noise or
+  the one a frame ended by carriage return and line feed leaves (CHK-14).
+  A frame ends at the carriage return where its length field puts it; the
+  reader waits for that byte, so the frames do not depend on how the
+  stream is cut into reads. When the byte there is something else, the
+  frame ends at the first carriage return and is refused for its length.
+  The connection stays open for further frames and is closed after 60
+  seconds without data, a setting. Over UDP each datagram is one frame
+  (5.3); a line feed after its carriage return is dropped.
 
 ## 7. Transmitter
 
