@@ -61,12 +61,15 @@ keysFor settings account' = Map.findWithDefault (portKeys settings) account' (ac
 -- | What the receiver makes of the bytes of one frame. The clock is the
 -- receiver's; the random bytes give the pad of an encrypted answer.
 receive :: Settings -> UTCTime -> ByteString -> ByteString -> Reception
-receive settings clock random bytes = case readEnvelope bytes of
+receive settings clock random given = case readEnvelope bytes of
   Left refusal -> Reception (Left refusal) Nothing
   Right envelope' ->
     let outcome' = uncurry (Decoded envelope') <$> readFrame (keysFor settings) envelope'
      in Reception outcome' (answerTo settings clock envelope' outcome' >>= written)
   where
+    -- A datagram ended by a carriage return and a line feed is read as the
+    -- stream reader would read it (RCV-11).
+    bytes = if "\r\n" `ByteString.isSuffixOf` given then ByteString.dropEnd 1 given else given
     written (frame', key') = either (const (unchecked frame')) (Just . (frame',)) (encode key' random frame')
     -- A DUH repeats the address of the frame, read without its ranges, so
     -- it is written as given when the encoder refuses that address.

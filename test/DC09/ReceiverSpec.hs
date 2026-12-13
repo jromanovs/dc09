@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module DC09.ReceiverSpec (spec) where
@@ -17,7 +18,7 @@ import DC09.Frame
   , wrap
   )
 import DC09.Generators (ValidFrame (..), hexNumber, noon, otherKey, sequenceOf, testKey, wire)
-import DC09.Hex (decodeHex, encodeHex)
+import DC09.Hex (decodeHex, encodeHex, showHex)
 import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
 import DC09.Stream (splitFrames)
 import DC09.Timestamp (Timestamp, Window (..), toTimestamp)
@@ -30,7 +31,15 @@ import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Time (addUTCTime)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
-import Test.QuickCheck (property, withNumTests)
+import Test.QuickCheck
+  ( Arbitrary (..)
+  , Positive (..)
+  , elements
+  , listOf
+  , oneof
+  , property
+  , withNumTests
+  )
 import Prelude hiding (sequence)
 
 spec :: Spec
@@ -161,7 +170,29 @@ spec = do
       let first = bytes Nothing (event False)
           second = bytes Nothing (supervision Null False)
       fst (splitFrames (first <> "\n" <> second)) `shouldBe` [first, second]
+    it "RCV-11 a line feed followed by no length header is skipped, and the frame after it is read" $ do
+      let first = bytes Nothing (event False)
+      splitFrames ("\nhello" <> first <> "\n0A") `shouldBe` ([first], "\n0A")
+    it "RCV-11 frames are cut the same whether the stream arrives in one read or in several" $
+      withNumTests 500 $
+        property $ \(Pieces pieces) (Positive step) ->
+          let stream = foldMap (piece (bytes Nothing (event False))) pieces
+           in readInParts step stream == splitFrames stream
+    it
+      "RCV-11 a datagram ended by a carriage return and one line feed is answered as without the line feed"
+      $ do
+        let first = bytes Nothing (event False)
+        fmap snd (answer (receive plainSettings later random (first <> "\n")))
+          `shouldBe` fmap snd (answer (receive plainSettings later random first))
   where
+    -- The frames a reader cuts when the stream comes in reads of the given
+    -- size, each read added to the bytes kept from the one before.
+    readInParts step stream =
+      let go (frames, kept) part = let (new, kept') = splitFrames (kept <> part) in (frames <> new, kept')
+       in foldl go ([], ByteString.empty) (chunks step stream)
+    chunks step stream
+      | ByteString.null stream = []
+      | otherwise = let (part, rest) = ByteString.splitAt step stream in part : chunks step rest
     later = addUTCTime 3600 noon
     random = ByteString.replicate 16 9
     plainSettings = defaultSettings
@@ -213,3 +244,29 @@ spec = do
         , k <- [testKey, otherKey]
         , Just text <- [decrypt k sealed]
         ]
+
+-- | Parts of a TCP stream: a frame, the frame with a length field that
+-- points elsewhere, or bytes of the characters a header is made of.
+newtype Pieces = Pieces [Piece] deriving (Show)
+
+data Piece = Whole | Stretched Int | Noise ByteString deriving (Show)
+
+instance Arbitrary Pieces where
+  arbitrary =
+    Pieces
+      <$> listOf
+        ( oneof
+            [ pure Whole
+            , Stretched <$> elements [-3, -1, 1, 2, 40]
+            , Noise . ByteString.pack <$> listOf (elements [10, 13, 48, 49, 65, 104])
+            ]
+        )
+
+-- | The bytes of a piece, made from one frame.
+piece :: ByteString -> Piece -> ByteString
+piece frame' = \case
+  Whole -> frame'
+  Stretched by ->
+    let size = ByteString.length frame' - 10 + by
+     in ByteString.take 5 frame' <> "0" <> showHex 3 (toInteger size) <> ByteString.drop 9 frame'
+  Noise bytes' -> bytes'
