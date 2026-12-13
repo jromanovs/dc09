@@ -65,6 +65,12 @@ spec = do
         dc09With (inputs [("frame.txt", plainFrame <> "\n")]) ["decode", "--file", "frame.txt"]
       (fromInput, fromFile) `shouldBe` (ExitSuccess, ExitSuccess)
       out `shouldSatisfy` mentions ["SIA-DCS"]
+    it "CLI-01 CLI-07 decode refuses a frame given both as an argument and with --file, exit 2" $ do
+      (code, _, err) <-
+        dc09With
+          (inputs [("frame.txt", plainFrame)])
+          ["decode", Char8.unpack plainFrame, "--file", "frame.txt"]
+      (code, mentions ["--file"] err) `shouldBe` (ExitFailure 2, True)
     it "CLI-01 drops a line feed after the frame in hexadecimal text as in bytes" $ do
       (code, out, _) <- dc09 [] ["decode", "--hex", Char8.unpack (encodeHex (plainFrame <> "\n"))]
       (code, mentions ["SIA-DCS"] out) `shouldBe` (ExitSuccess, True)

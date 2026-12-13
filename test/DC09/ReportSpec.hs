@@ -33,6 +33,9 @@ spec = do
       (Text.any (`elem` ['\ESC', '\n', '\DEL']) text, "\\x1B[2J\\x0AFAKE LINE\\x7F" `Text.isInfixOf` text)
         `shouldBe` (False, True)
   describe "summary of check" $ do
+    it "CLI-06 a count of zero has no colour" $
+      take 1 (render (Plain AnsiColour) (checkSummary (take 1 results)))
+        `shouldBe` ["\ESC[32mpassed 1\ESC[0m, failed 0, reported 0, not run 0"]
     it
       "CLI-04 after the counts names each failed case with its reason, the reported and the cases not run"
       $ render (Plain NoColour) (checkSummary results)

@@ -104,9 +104,9 @@ data Step = Step
 data Shape
   = -- | Each frame on its own, its answer read before the next is sent.
     Separately
-  | -- | All frames in one segment, then one answer read for each.
+  | -- | All frames in one write, then one answer read for each.
     Together
-  | -- | The frame in two segments sent a second apart (CHK-19).
+  | -- | The frame in two writes a second apart (CHK-19).
     Split
   deriving (Eq, Show)
 
@@ -151,7 +151,13 @@ cases context =
       [each [plain (wide "0123456789ABCDEF"), plain (wide "123")]]
   , judgedCase
       "CHK-06"
-      "checksum and account in lower-case hexadecimal"
+      ( if ByteString.any (`ByteString.elem` "ABCDEFabcdef") (hexText (site context))
+          then "checksum and account in lower-case hexadecimal"
+          else
+            "checksum in lower-case hexadecimal; the account "
+              <> decodeLatin1 (hexText (site context))
+              <> " has no letters to write in lower case"
+      )
       ["5.4.7"]
       [each [const lowered]]
   , judgedCase
@@ -192,7 +198,7 @@ cases context =
            [each [\moment -> concat (replicate 2 (sealed key moment (event SiaDcs 17)))]]
        , withKey "CHK-18" "a plain event for an account that has a key" [] False $
            const [each [plain (event SiaDcs 18)]]
-       , reported "CHK-19" "two frames in one TCP segment, and one frame in two segments a second apart" $ case protocol context of
+       , reported "CHK-19" "two frames in one TCP write, and one frame in two writes a second apart" $ case protocol context of
            Tcp ->
              Steps
                [ Step Together (\moment -> plain (event SiaDcs 19) moment <> plain (event SiaDcs 20) moment) False
@@ -258,10 +264,12 @@ cases context =
         , bytes <- concatMap lowerCase (plain (event SiaDcs number) ())
         , ByteString.any (>= 0x61) (ByteString.take 5 bytes)
         ]
+    -- The address, between the quote that ends the token and the data
+    -- block, in lower case, then the checksum of the frame so written.
     lowerCase bytes =
-      let counted = ByteString.dropEnd 1 (ByteString.drop 9 bytes)
-          (quoted, rest) = ByteString.breakSubstring "\"0" counted
-          framed = wrap (quoted <> ByteString.map lowerHex rest)
+      let (name, afterName) = ByteString.break (== 0x22) (ByteString.drop 1 (counted' bytes))
+          (header', rest) = ByteString.break (== 0x5B) (ByteString.drop 1 afterName)
+          framed = wrap ("\"" <> name <> "\"" <> ByteString.map lowerHex header' <> rest)
        in [ ByteString.take 1 framed
               <> ByteString.map lowerHex (ByteString.take 4 (ByteString.drop 1 framed))
               <> ByteString.drop 5 framed

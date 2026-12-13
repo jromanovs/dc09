@@ -448,7 +448,10 @@ wordReader words' = eitherReader $ \given ->
   maybe (Left ("one of " <> unwords (fmap fst words') <> " expected")) Right (lookup given words')
 
 hexReader :: Int -> Int -> ReadM HexNumber
-hexReader shortest longest = eitherReader $ \given ->
+hexReader shortest longest = eitherReader (hexNumberOf shortest longest)
+
+hexNumberOf :: Int -> Int -> String -> Either String HexNumber
+hexNumberOf shortest longest given =
   let digits = encodeUtf8 (Text.pack given)
    in case makeHexNumber digits of
         Just number | ByteString.length digits >= shortest && ByteString.length digits <= longest -> Right number
@@ -472,17 +475,21 @@ secondsReader :: Int -> Int -> ReadM NominalDiffTime
 secondsReader lowest highest = fromIntegral <$> numberReader lowest highest
 
 nameReader :: ReadM Text
-nameReader = eitherReader $ \given ->
+nameReader = eitherReader nameOf
+
+nameOf :: String -> Either String Text
+nameOf given =
   if not (null given) && all (\c -> c `elem` ['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> "-_.") given
     then Right (Text.pack given)
     else Left "a key name of letters, digits, - _ and . expected"
 
+-- | An account and a key name, each read as @--account@ and @--key@ read
+-- theirs.
 accountKeyReader :: ReadM (HexNumber, Text)
 accountKeyReader = eitherReader $ \given -> case break (== '=') given of
-  (number, '=' : name)
-    | Just account' <- makeHexNumber (encodeUtf8 (Text.pack number))
-    , ByteString.length (encodeUtf8 (Text.pack number)) >= 3 ->
-        Right (account', Text.pack name)
+  (number, '=' : name) ->
+    either (\why -> Left ("ACCOUNT=NAME expected, such as 1234=panel: " <> why)) Right $
+      (,) <$> hexNumberOf 3 16 number <*> nameOf name
   _ -> Left "ACCOUNT=NAME expected, such as 1234=panel"
 
 perform :: Environment -> Format -> Command -> IO Outcome
@@ -525,6 +532,7 @@ withNames environment (Just path) next =
 decodeCommand :: Environment -> Format -> DecodeOptions -> IO Outcome
 decodeCommand environment format' options = do
   given <- case (frameText options, file options) of
+    (Just _, Just _) -> pure (Left "give the frame as an argument or with --file, not both")
     (Just text, _) -> pure (maybe (Left (outsideWindows1252 "the frame")) Right (fromString text))
     (Nothing, path) -> readInput environment (fromMaybe "-" path)
   case given >>= bytesOf of

@@ -163,7 +163,7 @@ spec = do
           second = bytes Nothing (supervision Null False)
       splitFrames ("noise" <> first <> second <> ByteString.take 6 first)
         `shouldBe` ([first, second], ByteString.take 6 first)
-    it "RCV-11 waits for the rest of a frame split over two segments" $ do
+    it "RCV-11 waits for the rest of a frame split over two reads" $ do
       let first = bytes Nothing (event False)
       splitFrames (ByteString.take 12 first) `shouldBe` ([], ByteString.take 12 first)
     it "RCV-11 a line feed left after a carriage return does not spoil the next frame (CHK-14)" $ do

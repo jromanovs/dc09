@@ -81,6 +81,18 @@ spec = do
           (sentBytes "CHK-06")
       )
         `shouldBe` ([[Just (Ack, False)]], [[True]])
+    it
+      "CHK-06 writes an account with letters in lower case, and the title says when the account has none"
+      $ let lettered = context {site = hexNumber "12AB"}
+         in ( [build s (moment noon) | c <- cases lettered, identifier c == "CHK-06", s <- stepsOf c]
+            , [title c | context' <- [lettered, context], c <- cases context', identifier c == "CHK-06"]
+            )
+              `shouldSatisfy` \(sent, titles) ->
+                fmap (fmap ("L0#12ab[" `ByteString.isInfixOf`)) sent == [[True]]
+                  && titles
+                    == [ "checksum and account in lower-case hexadecimal"
+                       , "checksum in lower-case hexadecimal; the account 1234 has no letters to write in lower case"
+                       ]
     it "CHK-07 events with sequences 9999 and 0001 are answered with their sequences" $
       answers "CHK-07" `shouldBe` [[Just (Ack, False, 9999), Just (Ack, False, 1)]]
     it "CHK-08 a frame with a wrong checksum gets no answer" $
@@ -127,7 +139,7 @@ spec = do
       fmap (\case [first, second] -> first == second; _ -> False) (sentBytes "CHK-17") `shouldBe` [True]
     it "CHK-18 sends a plain event for an account that has a key" $
       fmap (fmap (encrypted . token)) (sentFrames "CHK-18") `shouldBe` [[False]]
-    it "CHK-19 over TCP sends two frames in one segment, and one frame in two segments a second apart" $
+    it "CHK-19 over TCP writes two frames at once, and one frame in two writes a second apart" $
       fmap shape (steps "CHK-19") `shouldBe` [Together, Split]
     it "CHK-20 over UDP sends a frame followed by 100 bytes, and a datagram of 8,192 bytes" $
       fmap (fmap ByteString.length) (sentBytesOver Udp "CHK-20") `shouldSatisfy` \case

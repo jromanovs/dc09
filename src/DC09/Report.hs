@@ -475,7 +475,9 @@ checkSummary results =
   Record
     ( intersperse
         (Piece Nothing ", ")
-        [Piece (Just tint) (name <> " " <> showNumber count) | (name, tint, count) <- counts]
+        [ Piece (if count > 0 then Just tint else Nothing) (name <> " " <> showNumber count)
+        | (name, tint, count) <- counts
+        ]
         : [ labelPieces Red "failed" <> plain (identifier case' <> " " <> title case' <> ": " <> why)
           | (case', Failed why) <- results
           ]
