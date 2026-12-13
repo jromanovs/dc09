@@ -16,7 +16,17 @@ import DC09.Cipher (parseKey)
 import DC09.Frame (seal, wrap)
 import DC09.Hex (encodeHex, showHex)
 import DC09.Keychain (Platform (..), Security (..), keychainKeys)
-import DC09.Network (Received (..), closeLink, freePort, openLink, receiveFrame, sendBytes, serve)
+import DC09.Network
+  ( Received (..)
+  , closeLink
+  , drain
+  , freePort
+  , openLink
+  , receiveFrame
+  , sendBytes
+  , serve
+  )
+import DC09.Timestamp (parseTimestamp, timestampTime)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.Aeson (Value (..), decodeStrict)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -27,6 +37,7 @@ import Data.Char (isDigit, isUpper)
 import Data.Foldable (toList)
 import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.List (nub)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -283,10 +294,51 @@ spec = do
         code <- timeout 5000000 (takeMVar ended)
         said <- readIORef err
         (isAnswer answered, code, mentions ["output"] said) `shouldBe` (True, Just (ExitFailure 1), True)
+  describe "check whose clock is wrong" $ around withListener $ do
+    it "CHK-10 check learns the receiver's clock before the first encrypted case, so CHK-10 passes" $ \(port, _) -> do
+      -- The clock of check stands at noon of 1 January 2026.
+      (environment, out, _, _) <- program keyring Map.empty
+      clock <- movingClock 0
+      _ <- run environment {now = clock} (checkArguments port "udp" <> ["--format", "json"])
+      said <- readIORef out
+      verdicts said ["CHK-10 128", "CHK-11"] `shouldBe` ["passed", "passed"]
+  describe "check whose clock moves on" $
+    around (withListenerFrom id ["--format", "json"]) $
+      it "CHK-10 check builds each frame of a step at the moment it is sent" $ \(port, heard) -> do
+        -- Each reading of the clock of check is 30 seconds after the one before.
+        (environment, _, _, _) <- program keyring Map.empty
+        clock <- movingClock 30
+        _ <- run environment {now = clock} (checkArguments port "udp")
+        said <- readIORef heard
+        let stamps =
+              [ (token', stamp)
+              | Just (Object line) <- fmap (decodeStrict . encodeUtf8) said
+              , Just (Object frame') <- [KeyMap.lookup "received" line]
+              , Just (String token') <- [KeyMap.lookup "token" frame']
+              , Just (String stamp) <- [KeyMap.lookup "timestamp" frame']
+              ]
+            -- The encrypted event, *NULL and *XNM of CHK-10 128: the first
+            -- \*XNM and the two frames before it.
+            firstStep = take 3 (drop (length (takeWhile ((/= "*XNM") . fst) stamps) - 2) stamps)
+        (fmap fst firstStep, length (nub (fmap snd firstStep)))
+          `shouldBe` (["*SIA-DCS", "*NULL", "*XNM"], 3)
+  describe "late answer over UDP" $
+    it "CHK-01 a datagram that came after the timeout is dropped before the next frame is sent" $
+      withScripted 1500000 Just $ \port -> do
+        opened <- openLink 2 Udp (Endpoint "127.0.0.1" (show port))
+        got <- case opened of
+          Right link -> do
+            _ <- sendBytes link plainFrame >> receiveFrame link 0.5
+            threadDelay 1500000
+            drain link
+            _ <- sendBytes link nullFrame
+            receiveFrame link 3 <* closeLink link
+          Left _ -> pure Quiet
+        got `shouldBe` Got nullFrame
   describe "receiver that closes the connection"
     $ it
       "TX-02 send waits out the timeout before the next attempt when the receiver closes without an answer"
-    $ withScripted (const Nothing)
+    $ withScripted 0 (const Nothing)
     $ \port -> do
       start <- getMonotonicTime
       (code, _, _) <-
@@ -346,6 +398,36 @@ spec = do
       , "--timeout"
       , "1"
       ]
+    -- The verdicts of the cases named, from the JSON output of check.
+    verdicts out names =
+      [ verdict'
+      | name <- names
+      , Just (Object fields) <- fmap (decodeStrict . encodeUtf8) out
+      , KeyMap.lookup "case" fields == Just (String name)
+      , Just (String verdict') <- [KeyMap.lookup "verdict" fields]
+      ]
+    -- A clock that starts at noon of 1 January 2026 and moves on by the
+    -- seconds given at each reading; times are read from timestamps, as
+    -- this suite does not use the time library itself.
+    movingClock step = do
+      let stampText n =
+            let total = n * step
+                two value = Char8.pack (let digits = show (value :: Int) in replicate (2 - length digits) '0' <> digits)
+             in "_"
+                  <> two (12 + total `div` 3600)
+                  <> ":"
+                  <> two (total `mod` 3600 `div` 60)
+                  <> ":"
+                  <> two (total `mod` 60)
+                  <> ",01-01-2026"
+      case [timestampTime stamp | n <- [0 .. 1000], Right stamp <- [parseTimestamp (stampText n)]] of
+        times@(first : _) -> do
+          readings <- newIORef times
+          pure $ atomicModifyIORef' readings $ \case
+            next : rest@(_ : _) -> (rest, next)
+            [last'] -> ([last'], last')
+            [] -> ([], first)
+        [] -> ioError (userError "the timestamps of the clock cannot be read")
     isAnswer = \case
       Got bytes -> "ACK" `ByteString.isInfixOf` bytes
       _ -> False
@@ -389,7 +471,13 @@ testFiles package =
 -- | A listener on a free port with the keys of 'keyring' for the account
 -- 1234, plain events allowed for it; its output is collected.
 withListener :: ((Int, IORef [Text]) -> IO ()) -> IO ()
-withListener test = attempt (5 :: Int) []
+withListener = withListenerFrom id []
+
+-- | 'withListener' with the environment of the listener changed and more
+-- arguments given to it.
+withListenerFrom ::
+  (Environment -> Environment) -> [String] -> ((Int, IORef [Text]) -> IO ()) -> IO ()
+withListenerFrom change more test = attempt (5 :: Int) []
   where
     -- A free port can be taken by another socket before the listener
     -- binds it: such a start is tried again on another port, and the
@@ -397,7 +485,7 @@ withListener test = attempt (5 :: Int) []
     attempt tries complaints = do
       port <- freePort
       (environment, heard, err, _) <- program keyring Map.empty
-      bracket (forkIO (void (run environment (arguments port)))) killThread $ \_ -> do
+      bracket (forkIO (void (run (change environment) (arguments port <> more)))) killThread $ \_ -> do
         started <- waitFor heard (50 :: Int)
         said <- readIORef err
         if started
@@ -420,13 +508,14 @@ withListener test = attempt (5 :: Int) []
       ]
     waitFor heard = waitUntil (mentions ["listening"] <$> readIORef heard)
 
--- | A receiver on a free port that answers each frame as the script says
--- and closes a TCP connection 0.3 seconds after the last bytes.
-withScripted :: (ByteString -> Maybe ByteString) -> (Int -> IO ()) -> IO ()
-withScripted script test = do
+-- | A receiver on a free port that answers each frame as the script says,
+-- after the delay given in microseconds, and closes a TCP connection 0.3
+-- seconds after the last bytes.
+withScripted :: Int -> (ByteString -> Maybe ByteString) -> (Int -> IO ()) -> IO ()
+withScripted delay script test = do
   port <- freePort
   ready <- newEmptyMVar
-  let answer _ _ frame = pure (script frame, pure ())
+  let answer _ _ frame = threadDelay delay >> pure (script frame, pure ())
   bracket (forkIO (void (serve port 0.3 (putMVar ready ()) answer))) killThread $ \_ -> do
     started <- timeout 5000000 (takeMVar ready)
     maybe (expectationFailure "the scripted receiver did not start") (const (test port)) started

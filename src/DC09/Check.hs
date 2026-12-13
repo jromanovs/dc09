@@ -16,6 +16,7 @@ module DC09.Check
   , Exchange (..)
   , Verdict (..)
   , cases
+  , clockStep
   , expect
   , judge
   , verdict
@@ -64,7 +65,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Either (fromLeft, fromRight, lefts)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -124,6 +125,15 @@ data Exchange = Exchange
 
 data Verdict = Passed | Failed Text | Reported Text | NotRunBecause Text
   deriving (Eq, Show)
+
+-- | The first frame of CHK-11, ten minutes behind, sent once before the
+-- cases when a key is given: the receiver's time taken from its @NAK@
+-- lets the encrypted cases before CHK-11 be judged by the receiver's
+-- clock too (section 10).
+clockStep :: Context -> Maybe Step
+clockStep context =
+  listToMaybe
+    [first | case' <- cases context, identifier case' == "CHK-11", Steps (first : _) <- [plan case']]
 
 -- | Every case, in order.
 cases :: Context -> [Case]

@@ -38,6 +38,7 @@ import DC09.Check
   , Verdict (NotRunBecause)
   , acknowledges
   , cases
+  , clockStep
   , describeBytes
   , describeFrame
   , exchangeAfter
@@ -66,7 +67,16 @@ import DC09.Frame
   )
 import DC09.Hex (decodeHex)
 import DC09.Keychain (KeyFault (..), Keys (..), systemKeys)
-import DC09.Network (Link, Received (..), closeLink, openLink, receiveFrame, sendBytes, serve)
+import DC09.Network
+  ( Link
+  , Received (..)
+  , closeLink
+  , drain
+  , openLink
+  , receiveFrame
+  , sendBytes
+  , serve
+  )
 import DC09.Receiver (Reception (..), defaultSettings, receive)
 import DC09.Receiver qualified as Receiver
 import DC09.Refusal (Refusal (..))
@@ -112,6 +122,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Text.IO qualified as Text.IO
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
+import Data.Traversable (for)
 import Data.Version (showVersion)
 import GHC.Clock (getMonotonicTime)
 import Options.Applicative
@@ -726,23 +737,30 @@ checkCommand environment format' options =
               Got bytes -> pure (Just bytes)
               _ -> pure Nothing
           -- Over TCP each frame, or the frames sent together, go on a new
-          -- connection, as a receiver may close it after each answer (TX-06).
-          fresh = when (protocol target == Tcp) (closeLink link)
+          -- connection, as a receiver may close it after each answer (TX-06);
+          -- over UDP an answer that came after its timeout is dropped, so
+          -- that it is not read as the answer to the next frame.
+          fresh = if protocol target == Tcp then closeLink link else drain link
           awaitAfter sending = sending >>= either (pure . Left) (const (Right <$> awaitAnswer))
+          -- The receiver's time as far as it is known.
+          estimateNow = addUTCTime <$> readIORef offset <*> now environment
           runStep step' = do
-            clock <- now environment
-            shift <- readIORef offset
+            estimate' <- estimateNow
             random <- randomBytes environment 96
-            let estimate' = addUTCTime shift clock
-                frames = build step' (Moment estimate' random)
+            let frames = build step' (Moment estimate' random)
             case shape step' of
+              -- Each frame is built, and its answer expected, at the moment
+              -- it is sent: the frames before it may have waited a timeout.
               Separately ->
-                traverse
-                  ( \bytes ->
-                      (fresh >> awaitAfter (sendBytes link bytes) >>= traverse (learn step'))
-                        <&> exchangeAfter context estimate' bytes
-                  )
-                  frames
+                fmap concat . for (zip [0 :: Int ..] frames) $ \(index, _) -> do
+                  sending <- if index == 0 then pure estimate' else estimateNow
+                  case drop index (build step' (Moment sending random)) of
+                    bytes : _ ->
+                      pure
+                        <$> ( (fresh >> awaitAfter (sendBytes link bytes) >>= traverse (learn step'))
+                                <&> exchangeAfter context sending bytes
+                            )
+                    [] -> pure []
               Together -> do
                 fresh
                 sent' <- sendBytes link (mconcat frames)
@@ -765,14 +783,13 @@ checkCommand environment format' options =
                 (got >>= receiverClock)
             pure got
           acknowledgedAfter = do
-            clock <- now environment
-            shift <- readIORef offset
+            estimate' <- estimateNow
             let bytes = supervisionFrame context
             -- Over TCP on a new connection, so that bytes a case left in
             -- the receiver's buffer do not decide the verdict (section 10).
-            when (protocol target == Tcp) (closeLink link)
+            fresh
             got <- fromRight Nothing <$> awaitAfter (sendBytes link bytes)
-            pure (acknowledges context (addUTCTime shift clock) bytes got)
+            pure (acknowledges context estimate' bytes got)
           runCase case' = case plan case' of
             NotRun why -> finish case' [] Nothing (NotRunBecause why)
             Steps steps -> do
@@ -784,6 +801,8 @@ checkCommand environment format' options =
           finish case' exchanges clock verdict' =
             emit environment format' (Report.caseRecord context case' exchanges clock verdict')
               >> pure (case', verdict')
+      -- The receiver's time, learnt before the first encrypted case.
+      traverse_ runStep (clockStep context) >> writeIORef learnt Nothing
       results <- traverse runCase (cases context)
       emit environment format' (Report.checkSummary results)
       pure (if any (failed . snd) results then Exit.Refused else Exit.Success)

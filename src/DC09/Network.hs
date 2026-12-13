@@ -12,12 +12,13 @@ module DC09.Network
   , receiveFrame
   , Received (..)
   , closeLink
+  , drain
   , serve
   , freePort
   ) where
 
 import Control.Concurrent (forkFinally, forkIO, threadDelay)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar, tryTakeMVar)
 import Control.Exception
   ( IOException
   , SomeAsyncException
@@ -172,6 +173,21 @@ receiveFrame link limit = do
 
 closeLink :: Link -> IO ()
 closeLink = forget
+
+-- | Drops what the receiver sent that was not read: over UDP an answer
+-- that came after its timeout would otherwise be read as the answer to
+-- the next frame (CLI-04).
+drain :: Link -> IO ()
+drain link = do
+  writeIORef (pending link) ByteString.empty
+  readIORef (connection link) >>= traverse_ (\(Open _ received) -> dropping received True)
+  where
+    -- After the last piece, a short wait lets the reader hand over one
+    -- that it holds.
+    dropping received again =
+      tryTakeMVar received >>= \case
+        Just _ -> dropping received True
+        Nothing -> when again (threadDelay 1000 >> dropping received False)
 
 forget :: Link -> IO ()
 forget link = do
