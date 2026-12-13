@@ -214,7 +214,7 @@ spec = do
     -- size, each read added to the bytes kept from the one before.
     readInParts step stream =
       let go (frames, kept) part = let (new, kept') = splitFrames (kept <> part) in (frames <> new, kept')
-       in foldl go ([], ByteString.empty) (chunks step stream)
+       in foldl' go ([], ByteString.empty) (chunks step stream)
     chunks step stream
       | ByteString.null stream = []
       | otherwise = let (part, rest) = ByteString.splitAt step stream in part : chunks step rest
@@ -274,7 +274,7 @@ spec = do
 -- points elsewhere, or bytes of the characters a header is made of.
 newtype Pieces = Pieces [Piece] deriving (Show)
 
-data Piece = Whole | Stretched Int | Noise ByteString deriving (Show)
+data Piece = Whole | Stretched !Int | Noise !ByteString deriving (Show)
 
 instance Arbitrary Pieces where
   arbitrary =

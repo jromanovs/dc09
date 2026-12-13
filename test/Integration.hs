@@ -39,7 +39,6 @@ import Data.Char (isDigit, isUpper)
 import Data.Foldable (toList)
 import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (nub)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe, maybeToList)
 import Data.Set qualified as Set
@@ -330,7 +329,7 @@ spec = do
             -- The encrypted event, *NULL and *XNM of CHK-10 128: the first
             -- \*XNM and the two frames before it.
             firstStep = take 3 (drop (length (takeWhile ((/= "*XNM") . fst) stamps) - 2) stamps)
-        (fmap fst firstStep, length (nub (fmap snd firstStep)))
+        (fmap fst firstStep, Set.size (Set.fromList (fmap snd firstStep)))
           `shouldBe` (["*SIA-DCS", "*NULL", "*XNM"], 3)
   describe "late answer over UDP" $
     it "CHK-01 a datagram that came after the timeout is dropped before the next frame is sent" $
@@ -466,7 +465,7 @@ spec = do
     movingClock step = do
       let stampText n =
             let total = n * step
-                two value = Char8.pack (let digits = show (value :: Int) in replicate (2 - length digits) '0' <> digits)
+                two value = encodeUtf8 (Text.justifyRight 2 '0' (Text.pack (show (value :: Int))))
              in "_"
                   <> two (12 + total `div` 3600)
                   <> ":"

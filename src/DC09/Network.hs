@@ -44,6 +44,7 @@ import Data.Time (NominalDiffTime)
 import GHC.Clock (getMonotonicTime)
 import Network.Socket
   ( AddrInfo (..)
+  , AddrInfoFlag (..)
   , Family (..)
   , HostAddress
   , SockAddr (..)
@@ -243,7 +244,15 @@ serve port' idle ready handler = mask $ \restore -> do
         AF_INET6 -> do
           -- IPv6 only, so that the port of the IPv4 socket is not taken twice.
           setSocketOption socket' IPv6Only 1
-          bind socket' (SockAddrInet6 (fromIntegral port') 0 (0, 0, 0, 0) 0)
+          -- Every IPv6 address of the machine, as the system writes it.
+          everywhere <-
+            getAddrInfo
+              (Just defaultHints {addrFlags = [AI_PASSIVE], addrFamily = AF_INET6, addrSocketType = kind})
+              Nothing
+              (Just (show port'))
+          case everywhere of
+            address : _ -> bind socket' (addrAddress address)
+            [] -> ioError (userError "no IPv6 address to wait on")
         _ -> bind socket' (SockAddrInet (fromIntegral port') everyAddress)
       when (kind == Stream) (listen socket' 64)
       pure socket'
