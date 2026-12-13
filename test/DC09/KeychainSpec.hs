@@ -27,6 +27,10 @@ spec = describe "keys" $ do
         "panel"
     fmap show found `shouldBe` Right "key of 128 bits"
     readIORef calls >>= (`shouldBe` [["find-generic-password", "-s", "dc09", "-a", "panel", "-w"]])
+  it "CLI-08 removes only the line feed security adds, so a text key keeps its spaces" $ do
+    (security, _) <- recording (ExitSuccess, "text:0123456789abcd  \n")
+    found <- findKey (keychainKeys MacOS security noEnvironment) "panel"
+    fmap show found `shouldBe` Right "key of 128 bits"
   it "CLI-08 reads the environment variable when the keychain has no key, and on other systems" $ do
     (security, _) <- recording (ExitFailure 44, "")
     onMac <-

@@ -17,6 +17,7 @@ import DC09.Cipher (Key, keyForms, parseKey)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isAlphaNum, toUpper)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -72,7 +73,10 @@ keychainKeys platform security environment = Keys find store
         MacOS -> do
           (code, output) <-
             capture security ["find-generic-password", "-s", service, "-a", Text.unpack name, "-w"]
-          pure (if code == ExitSuccess then Just (Text.strip (decodeUtf8Lenient output)) else Nothing)
+          -- security ends the key with one line feed; a text key may
+          -- itself end in a space, so nothing else is removed.
+          let text = decodeUtf8Lenient output
+          pure (if code == ExitSuccess then Just (fromMaybe text (Text.stripSuffix "\n" text)) else Nothing)
         OtherSystem -> pure Nothing
       given <- maybe (fmap Text.pack <$> environment (variable name)) (pure . Just) stored
       pure $ case given of
