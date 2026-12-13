@@ -19,9 +19,9 @@ import DC09.Frame
   , Token (..)
   , encode
   , nakAddress
-  , readAddress
   , readEnvelope
   , readFrame
+  , readHeader
   , render
   , wrap
   )
@@ -81,9 +81,16 @@ answerTo settings clock envelope' outcome'
   | otherwise = case outcome' of
       Left refusal
         | field refusal `elem` [Field.Decryption, Field.Key] -> Nothing -- RCV-03
-        | otherwise -> unable <$> readAddress envelope' -- RCV-08
-      Right decoded -> Just (judge (frame decoded) (key decoded))
+        | otherwise -> case readHeader envelope' of
+            Just (token', address') | not (isAnswer token') -> Just (unable address') -- RCV-08
+            _ -> Nothing -- RCV-05
+      Right decoded
+        | isAnswer (token (frame decoded)) -> Nothing -- RCV-05
+        | otherwise -> Just (judge (frame decoded) (key decoded))
   where
+    -- An answer is never answered: a forged datagram with the source
+    -- address of another receiver would start answers without end.
+    isAnswer (Token kind' _) = kind' `elem` [Ack, Nak, Duh, Rsp]
     judge frame' key' = case token frame' of
       Token kind' marked
         | kind' `notElem` [SiaDcs, AdmCid, Null, Xnm] -> unable (address frame') -- RCV-05

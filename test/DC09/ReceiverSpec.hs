@@ -14,6 +14,7 @@ import DC09.Frame
   , encode
   , hexText
   , sequenceNumber
+  , wrap
   )
 import DC09.Generators (ValidFrame (..), hexNumber, noon, otherKey, sequenceOf, testKey, wire)
 import DC09.Hex (decodeHex, encodeHex)
@@ -80,9 +81,16 @@ spec = do
           , timestamp = Nothing
           }
         `shouldBe` Just ((Duh, False), (7, Just "5", "AB", "1234"), Nothing)
-    it "RCV-05 answers an element the receiver does not support, such as an acknowledgement, with DUH" $
-      answerOf plainSettings (event False) {token = Token Ack False}
-        `shouldSatisfy` maybe False (\(token', _, _) -> token' == (Duh, False))
+    it
+      "RCV-05 gives no answer to an answer, ACK, NAK, DUH or RSP, so two receivers cannot answer each other without end"
+      $ ( [ answerOf keyed (event marked) {token = Token kind' marked}
+          | (kind', marked) <-
+              [(Ack, False), (Nak, False), (Duh, False), (Rsp, False), (Ack, True), (Rsp, True)]
+          ]
+        , -- a DUH refused for its account of 2 digits, as a DUH of RCV-08 repeats it
+          fmap snd (answer (receive plainSettings later random (wrap "\"DUH\"0001L0#12[]")))
+        )
+        `shouldBe` (replicate 6 Nothing, Nothing)
     it "RCV-06 acknowledges a supervision message, plain and encrypted, with sequence 0000" $
       [ answerOf keyed (supervision kind' marked)
       | (kind', marked) <- [(Null, False), (Xnm, False), (Null, True), (Xnm, True)]

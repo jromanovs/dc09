@@ -27,6 +27,7 @@ module DC09.Frame
   , readEnvelope
   , readFrame
   , readAddress
+  , readHeader
   , nakAddress
   , tokenName
   , wrap
@@ -181,10 +182,14 @@ readFrame keysFor envelope'
 -- | Sequence, receiver number, prefix and account, read without their
 -- ranges, for an answer to a frame refused for another reason (RCV-08).
 readAddress :: Envelope -> Maybe Address
-readAddress envelope' =
+readAddress = fmap snd . readHeader
+
+-- | The token and the address, read as 'readAddress' reads the address.
+readHeader :: Envelope -> Maybe (Token, Address)
+readHeader envelope' =
   either
     (const Nothing)
-    (Just . snd)
+    Just
     (parseWith Field.Token countedStart (headerParser Lenient) (counted envelope'))
 
 -- | The first counted character, the opening quote of the token.
