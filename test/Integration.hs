@@ -41,7 +41,7 @@ import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (nub)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, maybeToList)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -591,7 +591,7 @@ listenerSettings =
           [ (account', [key | (_, text) <- take 3 keyring, Right key <- [parseKey text]])
           | Just account' <- [makeHexNumber "1234"]
           ]
-    , plainAccounts = Set.fromList (foldMap pure (makeHexNumber "1234"))
+    , plainAccounts = Set.fromList (maybeToList (makeHexNumber "1234"))
     }
 
 -- | Whether the condition held within the number of tries, 0.1 second apart.
