@@ -188,9 +188,12 @@ send a frame, report success, report failure.
 - **TX-02** Without an answer within the timeout, the frame is sent again.
   An encrypted frame is built again with the time of the new attempt and
   a new pad, with the same sequence, so that its timestamp stays within
-  the receiver's window (TIM-02). The timeout is 20 seconds unless set
-  between 5 and 60; the number of attempts is 3 unless set (5.6.1.1). One
-  counter holds all attempts of a message, whatever caused them.
+  the receiver's window (TIM-02). A frame that cannot be sent, or a
+  connection the receiver closes without an answer, waits out the timeout
+  before the next attempt, as silence does. The timeout is 20 seconds
+  unless set between 5 and 60; the number of attempts is 3 unless set
+  (5.6.1.1). One counter holds all attempts of a message, whatever caused
+  them.
 - **TX-03** On `NAK` the transmitter takes the time from it, builds the
   frame again with that time and a new pad, and sends it at once with the
   same sequence; this is a further attempt under TX-02 (5.5.1.9, 5.6.1.2).
@@ -237,11 +240,14 @@ send a frame, report success, report failure.
 - **CLI-02** `dc09 send HOST:PORT` builds an event or a supervision
   message from options (protocol, token, account, prefix, receiver number,
   data, key, timeout, attempts), sends it as a transmitter (TX-01 to
-  TX-06) and shows each frame sent, each answer and its meaning. A receiver
-  number of 0, which only a `NAK` carries (FRM-04), is a wrong argument of
-  `send`, `check` and `probe`.
+  TX-06) and shows each frame sent, each answer and its meaning. Each run
+  is a new transmitter: its event has the sequence `0001` unless
+  `--sequence N` gives another, so that a run can go on where an earlier
+  one ended (TX-01). A receiver number of 0, which only a `NAK` carries
+  (FRM-04), is a wrong argument of `send`, `check` and `probe`.
 - **CLI-03** `dc09 listen PORT` waits on TCP and UDP as a receiver (RCV-01
-  to RCV-11) and prints each frame received and the answer given. A key
+  to RCV-11), on every IPv4 address and, when the system allows, every
+  IPv6 address, and prints each frame received and the answer given. A key
   of one account is named with `--account-key ACCOUNT=NAME`: the account
   of 3 to 16 hexadecimal digits, the name as `--key` takes it; anything
   else is a wrong argument. Each answer is sent before its line is
