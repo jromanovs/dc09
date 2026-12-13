@@ -139,7 +139,11 @@ answer, or no answer, with the decoded frame or the refusal for printing.
   receiver's time; a `NAK` is never encrypted (5.5.3.2, 5.6.2.1).
 - **RCV-05** A frame with an unknown token or an element the receiver
   does not support gets `DUH` with the frame's sequence, receiver number,
-  prefix and account; a `DUH` is never encrypted (5.5.3.3, 5.6.2.3).
+  prefix and account; a `DUH` is never encrypted (5.5.3.3, 5.6.2.3). A
+  frame that is itself an answer, `ACK`, `NAK`, `DUH` or `RSP`, gets no
+  answer, also when it is refused (RCV-08): one forged datagram with the
+  source address of another receiver would otherwise start answers
+  without end.
 - **RCV-06** A supervision message, `NULL` or `XNM`, plain or encrypted,
   is acknowledged as in RCV-01, with sequence `0000` (5.5.2.1).
 - **RCV-07** An answer never contains a key, plain or encrypted, in any
