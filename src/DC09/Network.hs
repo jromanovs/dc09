@@ -34,7 +34,7 @@ import DC09.Stream (splitFrames)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Foldable (traverse_)
+import Data.Foldable (for_, traverse_)
 import Data.IORef (IORef, atomicModifyIORef', atomicWriteIORef, newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -180,7 +180,8 @@ forget link = do
   writeIORef (connection link) Nothing
   writeIORef (pending link) ByteString.empty
 
--- | Waits on TCP and UDP on the port of every IPv4 address, calls the
+-- | Waits on TCP and UDP on the port of every IPv4 address, and of every
+-- IPv6 address when the system lets it open those sockets too; calls the
 -- handler with each frame, sends the answer it gives and then runs the
 -- report it gives. A TCP connection stays open for further frames and is
 -- closed after the idle time (RCV-11). 'Left' when a port cannot be
@@ -194,28 +195,40 @@ serve ::
   (Protocol -> Text -> ByteString -> IO (Maybe ByteString, IO ())) ->
   IO (Either Text ())
 serve port' idle ready handler = mask $ \restore -> do
-  opened <- try (bracketOnError (bound Stream) close (\tcp -> (tcp,) <$> bound Datagram))
+  opened <- try (pair AF_INET)
   case opened of
     Left failure -> pure (Left ("cannot open port " <> Text.pack (show port') <> ": " <> describe failure))
-    Right (tcp, udp) -> do
+    Right four -> do
+      -- A name such as localhost may give a sender the IPv6 address
+      -- first; a system without IPv6, or with the port taken there, is
+      -- served on IPv4 alone.
+      six <- try (pair AF_INET6)
+      let sockets = four : either (\(_ :: IOException) -> []) pure six
       stopped <- newIORef False
       clients <- newIORef (0 :: Int, Map.empty)
       ended <- newEmptyMVar
-      result <- try (restore (ready >> waiting stopped clients ended tcp udp))
+      result <- try (restore (ready >> waiting stopped clients ended sockets))
       -- Closing the sockets ends the threads that read them, the
       -- connections accepted included.
       atomicWriteIORef stopped True
-      close tcp >> close udp
+      traverse_ (\(tcp, udp) -> close tcp >> close udp) sockets
       readIORef clients >>= traverse_ close . snd
       either throwIO (pure . Right) (result :: Either SomeException ())
   where
-    waiting stopped clients ended tcp udp = do
-      _ <- forkIO (datagrams stopped ended udp)
-      _ <- forkIO (connections stopped clients ended tcp)
+    waiting stopped clients ended sockets = do
+      for_ sockets $ \(tcp, udp) -> do
+        _ <- forkIO (datagrams stopped ended udp)
+        forkIO (connections stopped clients ended tcp)
       takeMVar ended >>= throwIO
-    bound kind = bracketOnError (socket AF_INET kind defaultProtocol) close $ \socket' -> do
+    pair family = bracketOnError (bound family Stream) close (\tcp -> (tcp,) <$> bound family Datagram)
+    bound family kind = bracketOnError (socket family kind defaultProtocol) close $ \socket' -> do
       setSocketOption socket' ReuseAddr 1
-      bind socket' (SockAddrInet (fromIntegral port') everyAddress)
+      case family of
+        AF_INET6 -> do
+          -- IPv6 only, so that the port of the IPv4 socket is not taken twice.
+          setSocketOption socket' IPv6Only 1
+          bind socket' (SockAddrInet6 (fromIntegral port') 0 (0, 0, 0, 0) 0)
+        _ -> bind socket' (SockAddrInet (fromIntegral port') everyAddress)
       when (kind == Stream) (listen socket' 64)
       pure socket'
     -- An error of accept, such as no descriptor left, is waited out:

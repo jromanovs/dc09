@@ -25,6 +25,7 @@ import DC09.Transmitter
   , Settings (..)
   , defaultSettings
   , initialState
+  , startingAt
   , step
   , timeoutSetting
   )
@@ -89,6 +90,15 @@ spec = do
                 first `shouldSatisfy` (/= second)
                 fmap stampAndSequence (opened second) `shouldBe` Right (Just (toTimestamp later), 1)
               other -> fmap describe' other `shouldBe` ["send", "send"]
+    it "TX-01 CLI-02 a run may start the sequence of an account at the number given" $
+      [ [ fmap stampAndSequence (opened bytes)
+        | Transmit bytes <-
+            snd
+              (step defaultSettings clock random (startingAt (hexNumber "1234") number) (NewMessage (event "1234")))
+        ]
+      | number <- [1, 42, 9999]
+      ]
+        `shouldBe` [[Right (Nothing, 1)], [Right (Nothing, 42)], [Right (Nothing, 9999)]]
   describe "negative acknowledgement" $ do
     it "TX-03 builds the frame again with the time of the NAK and a new pad, with the same sequence" $
       case runRandom [NewMessage (encryptedEvent "1234"), Answer (nak nakTime)] of

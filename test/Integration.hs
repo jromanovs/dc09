@@ -16,7 +16,7 @@ import DC09.Cipher (parseKey)
 import DC09.Frame (seal, wrap)
 import DC09.Hex (encodeHex, showHex)
 import DC09.Keychain (Platform (..), Security (..), keychainKeys)
-import DC09.Network (Received (..), closeLink, freePort, openLink, receiveFrame, sendBytes)
+import DC09.Network (Received (..), closeLink, freePort, openLink, receiveFrame, sendBytes, serve)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.Aeson (Value (..), decodeStrict)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -35,7 +35,7 @@ import Data.Text.Encoding (decodeLatin1, encodeUtf8)
 import GHC.Clock (getMonotonicTime)
 import System.Exit (ExitCode (..))
 import System.Timeout (timeout)
-import Test.Hspec (Spec, around, describe, hspec, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, around, describe, expectationFailure, hspec, it, shouldBe, shouldSatisfy)
 
 main :: IO ()
 main = hspec spec
@@ -156,6 +156,18 @@ spec = do
         (\(code, out, _) -> (code, all (`elem` Text.words (Text.unwords out)) ["sent", "answer"]))
         results
         `shouldBe` replicate 2 (ExitSuccess, True)
+    it "CLI-02 send --sequence N sends the event with that sequence" $ \(port, heard) -> do
+      (code, _, _) <- dc09 [] ["send", local port, "--account", "1234", "--sequence", "42"]
+      said <- readIORef heard
+      (code, mentions ["SIA-DCS 0042"] said) `shouldBe` (ExitSuccess, True)
+    it
+      "CLI-02 CLI-03 send over UDP to localhost reaches the listener, whichever address the name gives first"
+      $ \(port, _) -> do
+        (code, _, _) <-
+          dc09
+            []
+            ["send", "localhost:" <> show port, "--protocol", "udp", "--account", "1234", "--timeout", "5"]
+        code `shouldBe` ExitSuccess
     it "CLI-06 --color always colours without a terminal; auto, never and JSON do not" $ \(port, _) -> do
       runs <-
         traverse
@@ -271,6 +283,16 @@ spec = do
         code <- timeout 5000000 (takeMVar ended)
         said <- readIORef err
         (isAnswer answered, code, mentions ["output"] said) `shouldBe` (True, Just (ExitFailure 1), True)
+  describe "receiver that closes the connection"
+    $ it
+      "TX-02 send waits out the timeout before the next attempt when the receiver closes without an answer"
+    $ withScripted (const Nothing)
+    $ \port -> do
+      start <- getMonotonicTime
+      (code, _, _) <-
+        dc09 [] ["send", local port, "--account", "1234", "--timeout", "5", "--attempts", "2"]
+      finish <- getMonotonicTime
+      (code, finish - start >= 4.5) `shouldBe` (ExitFailure 4, True)
   describe "no receiver" $ do
     it "CLI-07 probe exits with 4 within its timeout when nothing answers" $ do
       port <- freePort
@@ -397,6 +419,17 @@ withListener test = attempt (5 :: Int) []
       , "1234"
       ]
     waitFor heard = waitUntil (mentions ["listening"] <$> readIORef heard)
+
+-- | A receiver on a free port that answers each frame as the script says
+-- and closes a TCP connection 0.3 seconds after the last bytes.
+withScripted :: (ByteString -> Maybe ByteString) -> (Int -> IO ()) -> IO ()
+withScripted script test = do
+  port <- freePort
+  ready <- newEmptyMVar
+  let answer _ _ frame = pure (script frame, pure ())
+  bracket (forkIO (void (serve port 0.3 (putMVar ready ()) answer))) killThread $ \_ -> do
+    started <- timeout 5000000 (takeMVar ready)
+    maybe (expectationFailure "the scripted receiver did not start") (const (test port)) started
 
 -- | Whether the condition held within the number of tries, 0.1 second apart.
 waitUntil :: IO Bool -> Int -> IO Bool

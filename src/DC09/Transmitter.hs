@@ -12,6 +12,7 @@ module DC09.Transmitter
   , Message (..)
   , State
   , initialState
+  , startingAt
   , Input (..)
   , Action (..)
   , Failure (..)
@@ -30,6 +31,7 @@ import DC09.Frame
   , Token (..)
   , decode
   , encode
+  , makeSequence
   , nextSequence
   , supervisionSequence
   )
@@ -69,6 +71,15 @@ data Flight = Flight {message :: Message, sent :: Frame, written :: ByteString, 
 
 initialState :: State
 initialState = State Map.empty Nothing
+
+-- | A state in which the next event of the account gets the sequence given,
+-- 1 to 9999: a run of the command line goes on where an earlier one ended
+-- (TX-01, CLI-02).
+startingAt :: HexNumber -> Int -> State
+startingAt account' number =
+  State
+    (Map.fromList [(account', previous) | number > 1, Just previous <- [makeSequence (number - 1)]])
+    Nothing
 
 data Input = NewMessage Message | Answer ByteString | Timeout
 

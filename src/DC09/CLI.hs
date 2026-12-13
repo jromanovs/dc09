@@ -84,7 +84,15 @@ import DC09.Report
   , withColour
   )
 import DC09.Report qualified as Report
-import DC09.Transmitter (Action (..), Failure (..), Input (..), Message (..), initialState, step)
+import DC09.Transmitter
+  ( Action (..)
+  , Failure (..)
+  , Input (..)
+  , Message (..)
+  , initialState
+  , startingAt
+  , step
+  )
 import DC09.Transmitter qualified as Transmitter
 import DC09.Transport (Endpoint (Endpoint), Protocol (..), parseEndpoint)
 import DC09.Windows1252 (fromString)
@@ -216,6 +224,7 @@ data SendOptions = SendOptions
   , dataText :: Maybe ByteString
   , sendKey :: Maybe Text
   , transmitter :: Transmitter.Settings
+  , firstSequence :: Int
   }
 
 data ListenOptions = ListenOptions
@@ -379,11 +388,20 @@ sendOptions =
               (numberReader 1 10)
               (long "attempts" <> value 3 <> metavar "N" <> help "Attempts of a message: 1 to 10, 3 by default")
         )
+    <*> option
+      (numberReader 1 9999)
+      ( long "sequence"
+          <> value 1
+          <> metavar "N"
+          <> help "Sequence of the event: 1 to 9999, 1 by default; a supervision message has 0000"
+      )
 
 listenOptions :: Parser ListenOptions
 listenOptions =
   ListenOptions
-    <$> argument (numberReader 1 65535) (metavar "PORT" <> help "The port on every IPv4 address")
+    <$> argument
+      (numberReader 1 65535)
+      (metavar "PORT" <> help "The port on every IPv4 address, and IPv6 when the system allows")
     <*> many
       ( option
           nameReader
@@ -578,11 +596,12 @@ transmit ::
   Environment ->
   Link ->
   Transmitter.Settings ->
+  Transmitter.State ->
   Message ->
   (Int -> ByteString -> IO ()) ->
   (Maybe ByteString -> IO ()) ->
   IO (Either Failure Decoded)
-transmit environment link settings message' onSent onAnswer = feed initialState (NewMessage message') 0 0
+transmit environment link settings start message' onSent onAnswer = feed start (NewMessage message') 0 0
   where
     feed state input attempt' deadline = do
       clock <- now environment
@@ -591,9 +610,12 @@ transmit environment link settings message' onSent onAnswer = feed initialState 
       case actions of
         Transmit bytes : _ -> do
           onSent (attempt' + 1) bytes
-          sendBytes link bytes >>= \case
-            Left _ -> onAnswer Nothing >> feed state' Timeout (attempt' + 1) deadline
-            Right () -> wait state' (attempt' + 1) . (+ realToFrac (Transmitter.timeout settings)) =<< getMonotonicTime
+          sent <- sendBytes link bytes
+          deadline' <- (+ realToFrac (Transmitter.timeout settings)) <$> getMonotonicTime
+          case sent of
+            Left _ ->
+              pause (attempt' + 1) deadline' >> onAnswer Nothing >> feed state' Timeout (attempt' + 1) deadline'
+            Right () -> wait state' (attempt' + 1) deadline'
         Succeeded decoded : _ -> pure (Right decoded)
         Failed failure : _ -> pure (Left failure)
         -- An answer to another frame: wait out the same timeout.
@@ -603,7 +625,14 @@ transmit environment link settings message' onSent onAnswer = feed initialState 
       got <- if left > 0 then receiveFrame link (realToFrac left) else pure Quiet
       case got of
         Got bytes -> onAnswer (Just bytes) >> feed state (Answer bytes) attempt' deadline
-        _ -> onAnswer Nothing >> feed state Timeout attempt' deadline
+        Closed -> pause attempt' deadline >> onAnswer Nothing >> feed state Timeout attempt' deadline
+        Quiet -> onAnswer Nothing >> feed state Timeout attempt' deadline
+    -- A frame that could not be sent, or a connection the receiver closed,
+    -- waits out the timeout before the next attempt, as silence does
+    -- (TX-02); after the last attempt the message fails at once.
+    pause attempt' deadline = do
+      left <- (deadline -) <$> getMonotonicTime
+      when (attempt' < Transmitter.attempts settings && left > 0) (threadDelay (round (left * 1000000)))
 
 failureOutcome :: Failure -> (Outcome, Text)
 failureOutcome = \case
@@ -630,6 +659,7 @@ sendCommand environment format' options =
           environment
           link
           (transmitter options)
+          (startingAt (targetAccount (sendTarget options)) (firstSequence options))
           message'
           (\attempt' bytes -> emit environment format' (Report.sentRecord keys' attempt' bytes))
           (emit environment format' . Report.answerRecord keys')
@@ -782,6 +812,7 @@ probeCommand environment format' options =
             environment
             link
             (Transmitter.Settings (probeTimeout options - realToFrac connecting) 1)
+            initialState
             message'
             (\_ _ -> pure ())
             (traverse_ (writeIORef lastAnswer . Just))
