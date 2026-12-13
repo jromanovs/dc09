@@ -186,9 +186,11 @@ send a frame, report success, report failure.
   stays the same on every further attempt (5.5.1.5). Supervision messages
   carry `0000` (5.5.2.1).
 - **TX-02** Without an answer within the timeout, the frame is sent again.
-  The timeout is 20 seconds unless set between 5 and 60; the number of
-  attempts is 3 unless set (5.6.1.1). One counter holds all attempts of a
-  message, whatever caused them.
+  An encrypted frame is built again with the time of the new attempt and
+  a new pad, with the same sequence, so that its timestamp stays within
+  the receiver's window (TIM-02). The timeout is 20 seconds unless set
+  between 5 and 60; the number of attempts is 3 unless set (5.6.1.1). One
+  counter holds all attempts of a message, whatever caused them.
 - **TX-03** On `NAK` the transmitter takes the time from it, builds the
   frame again with that time and a new pad, and sends it at once with the
   same sequence; this is a further attempt under TX-02 (5.5.1.9, 5.6.1.2).
