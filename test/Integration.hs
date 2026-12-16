@@ -323,28 +323,33 @@ spec = do
             took <- subtract started <$> getMonotonicTime
             closeLink link
             (got, took > 0.8 && took < 3) `shouldBe` (Closed, True)
-  describe "service on this machine"
-    $ it
+  describe "service on this machine" $ do
+    it
+      "SRV-11 serve, run as a command, starts a test per address of X-Forwarded-For with --behind-proxy, and one per connection without it"
+      $ do
+        answered <- traverse servedFrom [["--behind-proxy"], []]
+        fmap (fmap isAnswer) answered `shouldBe` [[True, True], [True, False]]
+    it
       "SRV-01 serves two tests on one port, each keeps only the frames of its own account, and SRV-04 leaves others unanswered"
-    $ do
-      environment <- systemEnvironment
-      store <- newStore
-      clock <- now environment
-      let reserve name number = startIn store defaultRules clock "127.0.0.1" (SessionId name) Nothing (Own number)
-      traverse_
-        (uncurry reserve)
-        [(name, number) | (name, Just number) <- [("a", makeHexNumber "1111"), ("b", makeHexNumber "2222")]]
-      port <- freePort
-      ready <- newEmptyMVar
-      let handler = frameHandler store defaultRules (now environment) (randomBytes environment) Nothing
-      bracket (forkIO (void (serve port defaultLimits (putMVar ready ()) handler))) killThread $ \_ -> do
-        _ <- timeout 5000000 (takeMVar ready)
-        answers <- traverse (exchangeOnce port) ["1111", "2222", "3333"]
-        kept <-
-          traverse
-            (\name -> lookupIn store (fmap (length . resultsAfter 0) . sessionOf (SessionId name)))
-            ["a", "b"]
-        (fmap isAnswer answers, kept) `shouldBe` ([True, True, False], [Just 1, Just 1])
+      $ do
+        environment <- systemEnvironment
+        store <- newStore
+        clock <- now environment
+        let reserve name number = startIn store defaultRules clock "127.0.0.1" (SessionId name) Nothing (Own number)
+        traverse_
+          (uncurry reserve)
+          [(name, number) | (name, Just number) <- [("a", makeHexNumber "1111"), ("b", makeHexNumber "2222")]]
+        port <- freePort
+        ready <- newEmptyMVar
+        let handler = frameHandler store defaultRules (now environment) (randomBytes environment) Nothing
+        bracket (forkIO (void (serve port defaultLimits (putMVar ready ()) handler))) killThread $ \_ -> do
+          _ <- timeout 5000000 (takeMVar ready)
+          answers <- traverse (exchangeOnce port) ["1111", "2222", "3333"]
+          kept <-
+            traverse
+              (\name -> lookupIn store (fmap (length . resultsAfter 0) . sessionOf (SessionId name)))
+              ["a", "b"]
+          (fmap isAnswer answers, kept) `shouldBe` ([True, True, False], [Just 1, Just 1])
   describe "listener whose output fails" $
     it "CLI-03 listen answers a frame although its output fails, says so and ends with exit 1" $ do
       port <- freePort
@@ -662,6 +667,53 @@ overLimit port = do
       traverse_ closeLink ([one, two] <> either (const []) pure third)
       pure (answered, refused)
     _ -> pure ([], Quiet)
+
+-- | Runs @dc09 serve@ with one test per address and the options given,
+-- starts tests for the accounts 1111 and 2222 on its page from one
+-- connection address but two addresses of X-Forwarded-For, and gives what
+-- an event of each account got on the DC-09 port.
+servedFrom :: [String] -> IO [Received]
+servedFrom options = do
+  environment <- systemEnvironment
+  port <- freePort
+  webPort <- freePort
+  let quiet = environment {say = const (pure ()), complain = const (pure ())}
+      arguments = ["serve", show port, "--web-port", show webPort, "--tests-per-address", "1"] <> options
+      page = Endpoint "127.0.0.1" (show webPort)
+      listening = openLink 1 Tcp page >>= either (const (pure False)) (\link -> True <$ closeLink link)
+  bracket (forkIO (void (run quiet arguments))) killThread $ \_ -> do
+    _ <- waitUntil listening 50
+    traverse_ (uncurry (startTest webPort)) [("198.51.100.1", "1111"), ("198.51.100.2", "2222")]
+    traverse (exchangeOnce port) ["1111", "2222"]
+
+-- | Starts a test for the account on the page as a proxy would pass it on,
+-- with the visitor's address in X-Forwarded-For.
+startTest :: Int -> ByteString -> ByteString -> IO ()
+startTest webPort forwarded account = do
+  opened <- openLink 2 Tcp (Endpoint "127.0.0.1" (show webPort))
+  case opened of
+    Left _ -> pure ()
+    Right link -> do
+      let body = "{\"account\":\"" <> account <> "\",\"keyBits\":0}"
+          address = encodeUtf8 (Text.pack ("127.0.0.1:" <> show webPort))
+          size = encodeUtf8 (Text.pack (show (ByteString.length body)))
+      _ <-
+        sendBytes link $
+          ByteString.concat
+            [ "POST /test HTTP/1.1\r\nHost: "
+            , address
+            , "\r\nOrigin: http://"
+            , address
+            , "\r\nX-Forwarded-For: "
+            , forwarded
+            , "\r\nContent-Type: application/json\r\nContent-Length: "
+            , size
+            , "\r\nConnection: close\r\n\r\n"
+            , body
+            ]
+      -- The answer is not read; the page has the time to start the test.
+      threadDelay 300000
+      closeLink link
 
 -- | Sends a plain burglary event of the account over UDP and waits two
 -- seconds for the answer.
