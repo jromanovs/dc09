@@ -95,12 +95,14 @@ test-suite spec
     DC09.KeychainSpec
     DC09.ReceiverSpec
     DC09.ReportSpec
+    DC09.ServiceSpec
     DC09.SessionSpec
     DC09.TimestampSpec
     DC09.TransmitterSpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
+    aeson,
     base,
     bytestring,
     containers,
