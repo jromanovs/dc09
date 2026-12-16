@@ -152,5 +152,6 @@ constraints: any.HUnit ==1.6.2.0,
              any.witherable ==0.5,
              any.word8 ==0.1.4,
              any.zlib ==0.7.1.1,
-             zlib -bundled-c-zlib +non-blocking-ffi +pkg-config
+             zlib +bundled-c-zlib +non-blocking-ffi +pkg-config,
+             any.zlib-clib ==1.4
 index-state: hackage.haskell.org 2026-12-11T19:21:11Z

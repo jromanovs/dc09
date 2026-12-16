@@ -2,3 +2,7 @@ packages: .
 
 tests: True
 benchmarks: False
+
+-- One zlib on every system: Windows has no pkg-config to find a system
+-- zlib, so the C sources bundled with the package are built everywhere.
+constraints: zlib +bundled-c-zlib
