@@ -18,8 +18,10 @@ import DC09.Frame (makeHexNumber, seal, wrap)
 import DC09.Hex (encodeHex, showHex)
 import DC09.Keychain (Platform (..), Security (..), keychainKeys)
 import DC09.Network
-  ( Received (..)
+  ( Limits (..)
+  , Received (..)
   , closeLink
+  , defaultLimits
   , drain
   , freePort
   , openLink
@@ -36,7 +38,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isDigit, isUpper)
-import Data.Foldable (toList)
+import Data.Foldable (toList, traverse_)
 import Data.Function ((&))
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map qualified as Map
@@ -286,6 +288,30 @@ spec = do
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
       (length (identifiers specification), untested specification sources) `shouldBe` (69, [])
+  describe "receiver limits" $ do
+    it "RCV-12 closes a TCP connection over the limit of one address and still answers the open ones" $
+      withLimited defaultLimits {connections = 10, perAddress = 2} $ \port -> do
+        (opened, refused) <- overLimit port
+        (opened, refused) `shouldBe` ([Got nullFrame, Got nullFrame], Closed)
+    it "RCV-12 closes a TCP connection over the limit of all connections" $
+      withLimited defaultLimits {connections = 2, perAddress = 10} $ \port -> do
+        (opened, refused) <- overLimit port
+        (opened, refused) `shouldBe` ([Got nullFrame, Got nullFrame], Closed)
+    it "RCV-13 closes a TCP connection at the end of its lifetime although bytes keep coming" $
+      withLimited defaultLimits {lifetime = 1, idle = 5} $ \port -> do
+        opened <- openLink 2 Tcp (Endpoint "127.0.0.1" (show port))
+        case opened of
+          Left why -> expectationFailure (Text.unpack why)
+          Right link -> do
+            started <- getMonotonicTime
+            let trickle tries = do
+                  _ <- sendBytes link "S"
+                  got <- receiveFrame link 0.2
+                  if got == Closed || tries <= (0 :: Int) then pure got else trickle (tries - 1)
+            got <- trickle 20
+            took <- subtract started <$> getMonotonicTime
+            closeLink link
+            (got, took > 0.8 && took < 3) `shouldBe` (Closed, True)
   describe "listener whose output fails" $
     it "CLI-03 listen answers a frame although its output fails, says so and ends with exit 1" $ do
       port <- freePort
@@ -569,9 +595,40 @@ withScripted delay script test = do
   port <- freePort
   ready <- newEmptyMVar
   let answer' _ _ frame = threadDelay delay >> (,pure ()) <$> script frame
-  bracket (forkIO (void (serve port 0.3 (putMVar ready ()) answer'))) killThread $ \_ -> do
+  bracket
+    (forkIO (void (serve port defaultLimits {idle = 0.3} (putMVar ready ()) answer')))
+    killThread
+    $ \_ -> do
+      started <- timeout 5000000 (takeMVar ready)
+      maybe (expectationFailure "the scripted receiver did not start") (const (test port)) started
+
+-- | A receiver on a free port with the limits given, answering every frame
+-- with 'nullFrame'.
+withLimited :: Limits -> (Int -> IO ()) -> IO ()
+withLimited limits test = do
+  port <- freePort
+  ready <- newEmptyMVar
+  let answer' _ _ _ = pure (Just nullFrame, pure ())
+  bracket (forkIO (void (serve port limits (putMVar ready ()) answer'))) killThread $ \_ -> do
     started <- timeout 5000000 (takeMVar ready)
-    maybe (expectationFailure "the scripted receiver did not start") (const (test port)) started
+    maybe (expectationFailure "the limited receiver did not start") (const (test port)) started
+
+-- | Opens two TCP connections that are answered, then a third: what the
+-- first two received and what the third did.
+overLimit :: Int -> IO ([Received], Received)
+overLimit port = do
+  let open = openLink 2 Tcp (Endpoint "127.0.0.1" (show port))
+      exchange link = sendBytes link nullFrame >> receiveFrame link 2
+  first <- open
+  second <- open
+  case (first, second) of
+    (Right one, Right two) -> do
+      answered <- traverse exchange [one, two]
+      third <- open
+      refused <- either (const (pure Closed)) exchange third
+      traverse_ closeLink ([one, two] <> either (const []) pure third)
+      pure (answered, refused)
+    _ -> pure ([], Quiet)
 
 -- | What the test given its result put there, if it ran.
 withResult :: ((a -> IO ()) -> IO ()) -> IO (Maybe a)
