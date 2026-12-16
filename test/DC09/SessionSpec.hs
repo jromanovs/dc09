@@ -83,7 +83,7 @@ spec = describe "tests of the service" $ do
             snd
             (start rules noon "198.51.100.1" (SessionId "a") Nothing (Own ours) emptyTable)
         filled =
-          foldl (flip (record rules noon ours)) one ["1", "2", "3", "4", "5" :: Text]
+          foldl' (flip (record rules noon ours)) one ["1", "2", "3", "4", "5" :: Text]
     ( fmap (resultsAfter 0) (sessionOf (SessionId "a") filled)
       , fmap (resultsAfter 4) (sessionOf (SessionId "a") filled)
       )

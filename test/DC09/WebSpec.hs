@@ -15,7 +15,8 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
-import Network.HTTP.Types (Status, statusCode)
+import Data.Text.Encoding (decodeLatin1, encodeUtf8)
+import Network.HTTP.Types (Status, status500, statusCode)
 import Network.HTTP.Types.Header (HeaderName, ResponseHeaders)
 import Network.Wai
   ( Application
@@ -35,7 +36,9 @@ spec = describe "the page of the service" $ do
       traverse
         (\bits -> post app [] ("{\"account\":null,\"keyBits\":" <> bits <> "}"))
         ["128", "192", "256", "0"]
-    fmap (\(status, _, body) -> (statusCode status, Text.length <$> keyOf body)) answers
+    fmap
+      (\(status, _, body) -> (statusCode status, ByteString.length . encodeUtf8 <$> keyOf body))
+      answers
       `shouldBe` [(200, Just 32), (200, Just 48), (200, Just 64), (200, Nothing)]
   it "SRV-07 refuses a fourth test from one address with the default rules" $ do
     app <- service
@@ -55,7 +58,7 @@ spec = describe "the page of the service" $ do
     app <- service
     (_, headers, _) <- post app [] ownAccount
     (_, _, mine) <- get app [("Cookie", cookiePair headers)] "/test"
-    (_, _, other) <- get app [("Cookie", "__Host-dc09=00000000000000000000000000000000")] "/test"
+    (_, _, other) <- get app [("Cookie", "__Host-dc09=0123456789ABCDEF0123456789ABCDEF")] "/test"
     fmap accountOf' [mine, other] `shouldBe` [Just "7316", Nothing]
   it "SRV-08 refuses a request that changes a test without the page's own Origin" $ do
     app <- service
@@ -109,7 +112,7 @@ serviceWith rules' = do
   counter <- newIORef (0 :: Int)
   let random size = do
         n <- atomicModifyIORef' counter (\c -> (c + 1, c))
-        pure (ByteString.pack (take size (cycle [fromIntegral n, 7, 13, 101])))
+        pure (ByteString.replicate size (fromIntegral n))
   pure (application (Web store rules' (pure noon) random 5000))
 
 origin :: ResponseHeaders
@@ -148,7 +151,7 @@ request app method headers path body = do
             , pathInfo =
                 filter
                   (not . Text.null)
-                  (Text.splitOn "/" (Text.pack (fmap (toEnum . fromIntegral) (ByteString.unpack rawPath))))
+                  (Text.splitOn "/" (decodeLatin1 rawPath))
             , requestHeaders = headers
             }
   answer <- newIORef Nothing
@@ -159,7 +162,7 @@ request app method headers path body = do
     bytes <- readIORef collected
     writeIORef answer (Just (status, headers', bytes))
     pure ResponseReceived
-  fromMaybe (toEnum 500, [], "") <$> readIORef answer
+  fromMaybe (status500, [], "") <$> readIORef answer
 
 header :: HeaderName -> ResponseHeaders -> ByteString
 header name headers = fromMaybe "" (lookup name headers)

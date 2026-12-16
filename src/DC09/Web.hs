@@ -1,4 +1,6 @@
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE StrictData #-}
 {-# LANGUAGE TupleSections #-}
 
 -- | The web part of the service (SPECIFICATION.md, section 12): the page,
@@ -10,7 +12,7 @@
 module DC09.Web (Web (..), application, runWeb) where
 
 import Control.Monad (guard)
-import DC09.Cipher (makeKey)
+import DC09.Cipher (keyLength, makeKey)
 import DC09.Frame (HexNumber, hexText, makeHexNumber)
 import DC09.Hex (encodeHex)
 import DC09.Network (hostOf)
@@ -138,7 +140,9 @@ parseStart body = do
     Nothing -> Right (Nothing, bits)
     Just "" -> Left ()
     Just digits
-      | Text.length digits >= 3 && Text.length digits <= 16 && Text.all isHexDigit digits ->
+      | Text.compareLength digits 3 /= LT
+          && Text.compareLength digits 16 /= GT
+          && Text.all isHexDigit digits ->
           maybe
             (Left ())
             (\account' -> Right (Just account', bits))
@@ -160,7 +164,7 @@ state web clock after found =
         [ "account" .= decodeLatin1 (hexText (Session.account session))
         , "ends" .= Session.ends session
         , "key" .= fmap snd (Session.key session)
-        , "keyBits" .= fmap ((* 4) . Text.length . snd) (Session.key session)
+        , "keyBits" .= fmap ((* 8) . keyLength . fst) (Session.key session)
         , "port" .= receiverPort web
         , "results" .= [withNumber number result | (number, result) <- resultsAfter after session]
         ]
@@ -191,7 +195,7 @@ cookie rules' (SessionId name) =
     <> "="
     <> encodeUtf8 name
     <> "; Path=/; Max-Age="
-    <> Char8.pack (show (round (duration rules') :: Int))
+    <> encodeUtf8 (Text.pack (show (round (duration rules') :: Int)))
     <> "; Secure; HttpOnly; SameSite=Strict"
 
 clearCookie :: ByteString
@@ -218,15 +222,15 @@ sameOrigin request' action = case (lookup hOrigin headers, lookup hHost headers)
 
 -- | At most the given number of bytes of the body, or 'Nothing' for more.
 limitedBody :: Int -> Request -> IO (Maybe Lazy.ByteString)
-limitedBody limit request' = go 0 []
+limitedBody limit request' = go ByteString.empty
   where
-    go size chunks = do
+    go kept = do
       chunk <- getRequestBodyChunk request'
-      if ByteString.null chunk
-        then pure (Just (Lazy.fromChunks (reverse chunks)))
-        else
-          let size' = size + ByteString.length chunk
-           in if size' > limit then pure Nothing else go size' (chunk : chunks)
+      let kept' = kept <> chunk
+      if
+        | ByteString.null chunk -> pure (Just (Lazy.fromStrict kept))
+        | ByteString.length kept' > limit -> pure Nothing
+        | otherwise -> go kept'
 
 problem :: Text -> Value
 problem name = object ["problem" .= name]

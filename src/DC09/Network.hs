@@ -307,7 +307,7 @@ serve port' limits ready handler = mask $ \restore -> do
     -- A number for the connection, unless it would pass a limit (RCV-12).
     admit host client (next, open)
       | Map.size open >= connections limits = ((next, open), Nothing)
-      | length (filter ((== host) . snd) (Map.elems open)) >= perAddress limits = ((next, open), Nothing)
+      | Map.size (Map.filter ((== host) . snd) open) >= perAddress limits = ((next, open), Nothing)
       | otherwise = ((next + 1, Map.insert next (client, host) open), Just next)
     talk ended client peer = do
       received <- reading True client

@@ -1,4 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
 
 -- | The tests of the service (SPECIFICATION.md, section 12): which visitor
@@ -43,7 +42,6 @@ import DC09.Cipher (Key)
 import DC09.Frame (HexNumber, makeHexNumber)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.ByteString.Char8 qualified as Char8
 import Data.Foldable (toList)
 import Data.List (find)
 import Data.Map.Strict (Map)
@@ -53,7 +51,6 @@ import Data.Sequence (Seq, (|>))
 import Data.Sequence qualified as Seq
 import Data.Text (Text)
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime)
-import Text.Printf (printf)
 
 -- | The random name of a test, kept by the visitor's browser.
 newtype SessionId = SessionId Text
@@ -118,12 +115,12 @@ emptyTable = Table Map.empty Map.empty Map.empty
 -- | Accounts of four decimal digits, one from each two random bytes, so
 -- that a PE that takes only Contact ID accounts can use them (SRV-02).
 candidates :: ByteString -> [HexNumber]
-candidates bytes = mapMaybe (makeHexNumber . Char8.pack . fourDigits) (pairs (ByteString.unpack bytes))
+candidates bytes = mapMaybe (makeHexNumber . fourDigits) (pairs (ByteString.unpack bytes))
   where
     pairs (high : low : rest) = (fromIntegral high * 256 + fromIntegral low) : pairs rest
     pairs _ = []
-    fourDigits :: Int -> String
-    fourDigits number = printf "%04d" (number `mod` 10000)
+    fourDigits :: Int -> ByteString
+    fourDigits number = ByteString.pack [48 + fromIntegral (number `div` place `mod` 10) | place <- [1000, 100, 10, 1]]
 
 -- | Starts a test for the visitor at the address, unless a limit or a busy
 -- account stands in the way (SRV-02, SRV-07).
@@ -138,7 +135,7 @@ start ::
   Either Refused (Session a, Table a)
 start rules now address' name key' choice table0
   | Map.size (active table) >= tests rules = Left TooManyTests
-  | length (filter ((== address') . address) (Map.elems (active table))) >= perAddress rules =
+  | Map.size (Map.filter ((== address') . address) (active table)) >= perAddress rules =
       Left TooManyFromAddress
   | otherwise = case choice of
       Own account' -> case Map.lookup account' (active table) of
