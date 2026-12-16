@@ -15,8 +15,8 @@ module DC09.CLI
   , run
   ) where
 
-import Control.Concurrent (threadDelay)
-import Control.Concurrent.MVar (newMVar, withMVar)
+import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Concurrent.MVar (newEmptyMVar, newMVar, takeMVar, tryPutMVar, withMVar)
 import Control.Exception
   ( IOException
   , SomeAsyncException
@@ -27,7 +27,7 @@ import Control.Exception
   , throwIO
   , try
   )
-import Control.Monad (when)
+import Control.Monad (void, when)
 import Crypto.Random (getRandomBytes)
 import DC09.Check
   ( Case (..)
@@ -97,6 +97,8 @@ import DC09.Report
   , withColour
   )
 import DC09.Report qualified as Report
+import DC09.Service (frameHandler)
+import DC09.Session qualified as Session
 import DC09.Transmitter
   ( Action (..)
   , Failure (..)
@@ -108,6 +110,7 @@ import DC09.Transmitter
   )
 import DC09.Transmitter qualified as Transmitter
 import DC09.Transport (Endpoint (Endpoint), Protocol (..), parseEndpoint)
+import DC09.Web (Web (Web), application, runWeb)
 import DC09.Windows1252 (fromString)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -219,6 +222,7 @@ data Command
   | Listen ListenOptions
   | CheckReceiver CheckOptions
   | Probe ProbeOptions
+  | Serve ServeOptions
   | KeySet Text
 
 data DecodeOptions = DecodeOptions
@@ -258,6 +262,17 @@ data ListenOptions = ListenOptions
 
 data CheckOptions = CheckOptions {checkTarget :: Target, checkKeys :: [Text], checkTimeout :: NominalDiffTime}
 
+-- | The test service (SRV-01): its DC-09 port, where its page listens and
+-- its limits.
+data ServeOptions = ServeOptions
+  { servePort :: Int
+  , webPort :: Int
+  , webHost :: String
+  , serveRules :: Session.Rules
+  , serveLimits :: Limits
+  , serveNames :: Maybe FilePath
+  }
+
 data ProbeOptions = ProbeOptions {probeTarget :: Target, probeKey :: Maybe Text, probeTimeout :: NominalDiffTime}
 
 -- | Arguments, help text and version of the program (CLI-09).
@@ -286,6 +301,12 @@ programInfo =
               ( info
                   (Run <$> formatOption <*> colourOption <*> (Listen <$> listenOptions))
                   (progDesc "Answer frames on TCP and UDP as a receiver")
+              )
+            <> command
+              "serve"
+              ( info
+                  (Run <$> formatOption <*> colourOption <*> (Serve <$> serveOptions))
+                  (progDesc "Run the test receiver with its web page, for testing premises equipment")
               )
             <> command
               "check"
@@ -444,6 +465,71 @@ listenOptions =
     <*> eventsOption
     <*> limitsOptions
 
+serveOptions :: Parser ServeOptions
+serveOptions =
+  ServeOptions
+    <$> argument
+      (numberReader 1 65535)
+      (metavar "PORT" <> help "The DC-09 port of every test, TCP and UDP")
+    <*> option
+      (numberReader 1 65535)
+      (long "web-port" <> metavar "PORT" <> value 8080 <> showDefault <> help "The port of the page")
+    <*> strOption
+      ( long "web-host"
+          <> metavar "ADDRESS"
+          <> value "127.0.0.1"
+          <> showDefault
+          <> help "The address the page listens on; 0.0.0.0 for every address"
+      )
+    <*> rulesOptions
+    <*> limitsOptions
+    <*> eventsOption
+
+-- | The limits of the tests, each with its default (SRV-02, SRV-03, SRV-05, SRV-07).
+rulesOptions :: Parser Session.Rules
+rulesOptions =
+  Session.Rules
+    <$> option
+      ((* 60) <$> secondsReader 1 1440)
+      ( long "test-minutes"
+          <> metavar "MINUTES"
+          <> value (Session.duration Session.defaultRules)
+          <> showDefaultWith (\seconds -> show (round (seconds / 60) :: Int))
+          <> help "How long a test holds its account"
+      )
+    <*> option
+      ((* 3600) <$> secondsReader 0 720)
+      ( long "quarantine-hours"
+          <> metavar "HOURS"
+          <> value (Session.quarantine Session.defaultRules)
+          <> showDefaultWith (\seconds -> show (round (seconds / 3600) :: Int))
+          <> help "How long an account the service chose is not chosen again"
+      )
+    <*> option
+      (numberReader 1 100000)
+      ( long "results"
+          <> metavar "N"
+          <> value (Session.kept Session.defaultRules)
+          <> showDefault
+          <> help "Results kept for one test"
+      )
+    <*> option
+      (numberReader 1 100000)
+      ( long "tests"
+          <> metavar "N"
+          <> value (Session.tests Session.defaultRules)
+          <> showDefault
+          <> help "Tests at once in all"
+      )
+    <*> option
+      (numberReader 1 1000)
+      ( long "tests-per-address"
+          <> metavar "N"
+          <> value (Session.perAddress Session.defaultRules)
+          <> showDefault
+          <> help "Tests at once from one address"
+      )
+
 -- | The limits of TCP connections, each with its default (RCV-11 to RCV-13).
 limitsOptions :: Parser Limits
 limitsOptions =
@@ -576,6 +662,7 @@ perform environment format' = \case
   Listen options -> listenCommand environment format' options
   CheckReceiver options -> checkCommand environment format' options
   Probe options -> probeCommand environment format' options
+  Serve options -> serveCommand environment format' options
   KeySet name -> do
     stored <- storeKey (keys environment) name
     either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) stored
@@ -772,6 +859,33 @@ listenCommand environment format' options =
             pure Exit.Internal
           Right opened ->
             either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) opened
+
+-- | Runs the DC-09 port and the page together until one of them stops
+-- (SRV-01); a port that cannot be opened ends the command with code 2.
+serveCommand :: Environment -> Format -> ServeOptions -> IO Outcome
+serveCommand environment format' options =
+  withNames environment (serveNames options) $ \names -> do
+    store <- Session.newStore
+    outcome <- newEmptyMVar
+    let finish = void . tryPutMVar outcome
+        handler = frameHandler store (serveRules options) (now environment) (randomBytes environment) names
+        web = Web store (serveRules options) (now environment) (randomBytes environment) (servePort options)
+        ready = emit environment format' (Report.listeningRecord (servePort options))
+        pageReady =
+          say
+            environment
+            ("page on http://" <> Text.pack (webHost options) <> ":" <> Text.pack (show (webPort options)))
+        failed what failure = Left (what <> Text.pack (show (failure :: SomeException)))
+    receiving <-
+      forkIO $
+        try (serve (servePort options) (serveLimits options) ready handler)
+          >>= finish . either (failed "the receiver stopped: ") id
+    paging <-
+      forkIO $
+        try (runWeb (webHost options) (webPort options) pageReady (application web))
+          >>= finish . either (failed "the page cannot be served: ") Right
+    result <- takeMVar outcome `finally` (killThread receiving >> killThread paging)
+    either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) result
 
 checkCommand :: Environment -> Format -> CheckOptions -> IO Outcome
 checkCommand environment format' options =
