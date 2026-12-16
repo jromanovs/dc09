@@ -96,6 +96,10 @@ spec = describe "the page of the service" $ do
       , ByteString.isInfixOf "<script>" (Lazy.toStrict page)
       )
       `shouldBe` (True, False)
+  it "the page cites the receiver simulator as section C.1.1 of the standard, as its PDF numbers it" $ do
+    app <- service
+    (_, _, page) <- get app [] "/"
+    ByteString.isInfixOf "receiver simulator (section C.1.1)" (Lazy.toStrict page) `shouldBe` True
   it
     "SRV-02 offers a free account first and chosen, and opens the field of the PE's own account only when it is chosen"
     $ do
