@@ -30,6 +30,17 @@ import DC09.Network
   , serve
   )
 import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
+import DC09.Service (frameHandler)
+import DC09.Session
+  ( Choice (..)
+  , SessionId (..)
+  , defaultRules
+  , lookupIn
+  , newStore
+  , resultsAfter
+  , sessionOf
+  , startIn
+  )
 import DC09.Timestamp (parseTimestamp, timestampTime)
 import DC09.Transport (Endpoint (..), Protocol (..))
 import Data.Aeson (Value (..), decodeStrict)
@@ -312,6 +323,28 @@ spec = do
             took <- subtract started <$> getMonotonicTime
             closeLink link
             (got, took > 0.8 && took < 3) `shouldBe` (Closed, True)
+  describe "service on this machine"
+    $ it
+      "SRV-01 serves two tests on one port, each keeps only the frames of its own account, and SRV-04 leaves others unanswered"
+    $ do
+      environment <- systemEnvironment
+      store <- newStore
+      clock <- now environment
+      let reserve name number = startIn store defaultRules clock "127.0.0.1" (SessionId name) Nothing (Own number)
+      traverse_
+        (uncurry reserve)
+        [(name, number) | (name, Just number) <- [("a", makeHexNumber "1111"), ("b", makeHexNumber "2222")]]
+      port <- freePort
+      ready <- newEmptyMVar
+      let handler = frameHandler store defaultRules (now environment) (randomBytes environment) Nothing
+      bracket (forkIO (void (serve port defaultLimits (putMVar ready ()) handler))) killThread $ \_ -> do
+        _ <- timeout 5000000 (takeMVar ready)
+        answers <- traverse (exchangeOnce port) ["1111", "2222", "3333"]
+        kept <-
+          traverse
+            (\name -> lookupIn store (fmap (length . resultsAfter 0) . sessionOf (SessionId name)))
+            ["a", "b"]
+        (fmap isAnswer answers, kept) `shouldBe` ([True, True, False], [Just 1, Just 1])
   describe "listener whose output fails" $
     it "CLI-03 listen answers a frame although its output fails, says so and ends with exit 1" $ do
       port <- freePort
@@ -629,6 +662,17 @@ overLimit port = do
       traverse_ closeLink ([one, two] <> either (const []) pure third)
       pure (answered, refused)
     _ -> pure ([], Quiet)
+
+-- | Sends a plain burglary event of the account over UDP and waits two
+-- seconds for the answer.
+exchangeOnce :: Int -> ByteString -> IO Received
+exchangeOnce port number = do
+  opened <- openLink 2 Udp (Endpoint "127.0.0.1" (show port))
+  case opened of
+    Left _ -> pure Quiet
+    Right link -> do
+      _ <- sendBytes link (wrap ("\"SIA-DCS\"0001L0#" <> number <> "[#" <> number <> "|NBA1]"))
+      receiveFrame link 2 <* closeLink link
 
 -- | What the test given its result put there, if it ran.
 withResult :: ((a -> IO ()) -> IO ()) -> IO (Maybe a)
