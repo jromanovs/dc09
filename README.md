@@ -92,6 +92,11 @@ browser is `Secure`: on a server the page is reached through HTTPS. Behind
 an HTTPS proxy, `--behind-proxy` counts each visitor by the address the
 proxy reports, not by the proxy's own.
 
+On a server the `Dockerfile` and `config/deploy.yml` run the service with
+Kamal 2: the page behind kamal-proxy with HTTPS, the DC-09 port published
+by the container. `kamal setup` deploys it the first time, `kamal deploy`
+after a change.
+
 ## For whom
 
 - An integrator connecting a new panel to a receiver.
