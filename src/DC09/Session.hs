@@ -95,7 +95,8 @@ data Refused
 data Session a = Session
   { sessionId :: SessionId
   , account :: HexNumber
-  , key :: Maybe Key
+  , key :: Maybe (Key, Text)
+  -- ^ The key and its hexadecimal digits, which only the visitor sees.
   , address :: Text
   -- ^ Where the visitor's browser is, for SRV-07.
   , ends :: UTCTime
@@ -131,7 +132,7 @@ start ::
   UTCTime ->
   Text ->
   SessionId ->
-  Maybe Key ->
+  Maybe (Key, Text) ->
   Choice ->
   Table a ->
   Either Refused (Session a, Table a)
@@ -223,7 +224,7 @@ startIn ::
   UTCTime ->
   Text ->
   SessionId ->
-  Maybe Key ->
+  Maybe (Key, Text) ->
   Choice ->
   IO (Either Refused (Session a))
 startIn (Store variable) rules now address' name key' choice = atomically $ do

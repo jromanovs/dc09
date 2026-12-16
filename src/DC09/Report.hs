@@ -17,6 +17,7 @@ module DC09.Report
   , withColour
   , Record
   , render
+  , recordValue
   , decodedRecord
   , listeningRecord
   , heardRecord
@@ -120,6 +121,10 @@ textRecord = Record . fmap plain
 
 plain :: Text -> [Piece]
 plain text = [Piece Nothing text]
+
+-- | The JSON form of a record, for a page that shows it (SRV-05).
+recordValue :: Record -> Value
+recordValue (Record _ value) = value
 
 render :: Format -> Record -> [Text]
 render (Plain colour) (Record lines' _) = fmap (foldMap (paint colour . visible)) lines'

@@ -42,6 +42,7 @@ library
     DC09.Receiver
     DC09.Refusal
     DC09.Report
+    DC09.Service
     DC09.Session
     DC09.Stream
     DC09.Timestamp
