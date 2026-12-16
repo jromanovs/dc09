@@ -386,3 +386,45 @@ Not settled by the standard; "reported" with what happened, not judged:
   account, and otherwise with the code of CLI-07.
 - **PRB-02** `probe` sends no event that a monitoring centre would show to
   an operator.
+
+## 12. Test service
+
+`dc09 serve PORT` is the receiver simulator of section 19.1.1 of the
+standard, run on a server: premises equipment (PE) in the field sends to
+it, and the installer sees on one web page what arrived and how it was
+answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
+
+- **SRV-01** One DC-09 port, over TCP and UDP, and one web page serve every
+  visitor: `serve PORT`, the page on `--web-port` (8080) at `--web-host`
+  (127.0.0.1).
+- **SRV-02** A test reserves an account for one visitor: the PE's own
+  account of 3 to 16 hexadecimal digits, or a free account of four decimal
+  digits that the service chooses, so that a PE limited to Contact ID
+  accounts can take it. While the test runs no other visitor gets the
+  account. An account the service chose is not chosen again for 24 hours
+  after its test (`--quarantine-hours`).
+- **SRV-03** A test lasts 30 minutes (`--test-minutes`) or until its
+  visitor ends it; then its account, its key and its results are deleted.
+  Nothing is written to disk.
+- **SRV-04** A frame for an account without a running test gets no answer
+  and is not kept.
+- **SRV-05** A frame for a reserved account is answered by the receiver of
+  section 6 with the key of its test; plain events of the account are
+  acknowledged too, as encryption is the visitor's choice. Each result
+  reaches the page with a verdict in words and the frame as `listen`
+  reports it in JSON; a test keeps its last 200 results (`--results`).
+- **SRV-06** When the visitor asks for encryption, the service makes the
+  key from the random source of the program: 128, 192 or 256 bits. The key
+  is shown on the visitor's page only.
+- **SRV-07** At most 1,000 tests run at once (`--tests`), and 3 from one
+  address (`--tests-per-address`).
+- **SRV-08** A test is bound to its browser by the cookie `__Host-dc09`, 128
+  random bits, with `Secure`, `HttpOnly` and `SameSite=Strict`. A request
+  that starts or ends a test must carry the page's own `Origin`; another is
+  refused with 403.
+- **SRV-09** Every answer carries a `Content-Security-Policy` that begins
+  with `default-src 'none'` and allows scripts and styles of the page's own
+  address only, and `Cache-Control: no-store`. The page has no inline
+  script, and its script shows the data of frames as text only.
+- **SRV-10** Times reach the page in UTC; the page shows them by the clock
+  of the visitor's computer.

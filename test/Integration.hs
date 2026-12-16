@@ -298,7 +298,7 @@ spec = do
       specification <- readText "docs/SPECIFICATION.md"
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
-      (length (identifiers specification), untested specification sources) `shouldBe` (71, [])
+      (length (identifiers specification), untested specification sources) `shouldBe` (81, [])
   describe "receiver limits" $ do
     it "RCV-12 closes a TCP connection over the limit of one address and still answers the open ones" $
       withLimited defaultLimits {connections = 10, perAddress = 2} $ \port -> do

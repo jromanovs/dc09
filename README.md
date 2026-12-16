@@ -24,6 +24,9 @@ or receivers; none of them judges a receiver's answers against these rules.
   per case with the sections of the standard it follows.
 - `dc09 probe` sends one supervision message and exits with a code a
   monitoring system can read.
+- `dc09 serve` is a receiver with a web page for testing premises
+  equipment (PE) in the field: many visitors at once, each with an account
+  of their own.
 - `dc09 key set` stores a key in the macOS keychain.
 
 The library holds the protocol as pure functions: frame, checksum, cipher,
@@ -71,6 +74,21 @@ Exit codes:
   a failed case (`decode` exits with `0` for any frame it reads);
 - `4`: no answer or no connection within the timeout;
 - `5`: a key is needed and none is found.
+
+### Test service
+
+```sh
+dc09 serve 5000                  # the page on http://127.0.0.1:8080
+dc09 serve 5000 --web-host 0.0.0.0 --test-minutes 30 --tests-per-address 3
+```
+
+A visitor starts a test on the page with the PE's own account, or with a
+free account the service chooses, and a key if the PE encrypts. The PE
+then sends to the DC-09 port, and each frame of that account appears on
+the page with the answer it got; frames of other accounts get no answer
+(SPECIFICATION.md, section 12). Every limit has a default and an option:
+`dc09 serve --help` lists them. The cookie that binds a test to its
+browser is `Secure`: on a server the page is reached through HTTPS.
 
 ## For whom
 
