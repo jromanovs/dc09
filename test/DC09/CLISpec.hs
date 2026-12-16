@@ -33,6 +33,42 @@ spec =
       (answers, take 2 names)
         `shouldBe` ([True, True, False, False, False, False], [show stdout, "NO_COLOR"])
     it
+      "SRV-01 serve takes the DC-09 port, the port and address of the page and an option for every limit"
+      $ fmap
+        parses
+        [ ["serve", "5000"]
+        ,
+          [ "serve"
+          , "5000"
+          , "--web-port"
+          , "8080"
+          , "--web-host"
+          , "0.0.0.0"
+          , "--test-minutes"
+          , "30"
+          , "--quarantine-hours"
+          , "24"
+          , "--results"
+          , "200"
+          , "--tests"
+          , "1000"
+          , "--tests-per-address"
+          , "3"
+          , "--max-connections"
+          , "1000"
+          , "--max-connections-per-address"
+          , "20"
+          , "--idle-time"
+          , "60"
+          , "--connection-lifetime"
+          , "600"
+          ]
+        , ["serve", "0"]
+        , ["serve", "5000", "--test-minutes", "0"]
+        , ["serve", "5000", "--tests-per-address", "x"]
+        ]
+        `shouldBe` [True, True, False, False, False]
+    it
       "CLI-03 --account-key of listen takes an account of 3 to 16 digits and a key name, and refuses anything else"
       $ fmap
         (\given -> parses ["listen", "15000", "--account-key", given])
