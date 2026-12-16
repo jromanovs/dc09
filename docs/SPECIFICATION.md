@@ -428,3 +428,7 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
   script, and its script shows the data of frames as text only.
 - **SRV-10** Times reach the page in UTC; the page shows them by the clock
   of the visitor's computer.
+- **SRV-11** With `--behind-proxy` a visitor's tests are counted under
+  SRV-07 by the last address of `X-Forwarded-For`, which the proxy in front
+  of the page writes; without it, by the address of the connection. The
+  option is for a page whose port the proxy alone reaches.

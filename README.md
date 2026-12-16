@@ -88,7 +88,9 @@ then sends to the DC-09 port, and each frame of that account appears on
 the page with the answer it got; frames of other accounts get no answer
 (SPECIFICATION.md, section 12). Every limit has a default and an option:
 `dc09 serve --help` lists them. The cookie that binds a test to its
-browser is `Secure`: on a server the page is reached through HTTPS.
+browser is `Secure`: on a server the page is reached through HTTPS. Behind
+an HTTPS proxy, `--behind-proxy` counts each visitor by the address the
+proxy reports, not by the proxy's own.
 
 ## For whom
 
