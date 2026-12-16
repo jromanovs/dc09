@@ -85,6 +85,20 @@ spec = describe "the page of the service" $ do
       , ByteString.isInfixOf "<script>" (Lazy.toStrict page)
       )
       `shouldBe` (True, False)
+  it
+    "SRV-02 offers a free account first and chosen, and opens the field of the PE's own account only when it is chosen"
+    $ do
+      app <- service
+      (_, _, page) <- get app [] "/"
+      let html = Lazy.toStrict page
+          before marker other =
+            fst (ByteString.breakSubstring marker html) `shorterThan` fst (ByteString.breakSubstring other html)
+          shorterThan one two = ByteString.length one < ByteString.length two
+      ( ByteString.isInfixOf "value=\"free\" checked" html
+        , before "value=\"free\"" "value=\"own\""
+        , ByteString.isInfixOf "aria-label=\"Account of the PE\" disabled" html
+        )
+        `shouldBe` (True, True, True)
   it "SRV-02 refuses the account of a running test to a second browser, and says until when" $ do
     app <- service
     _ <- post app [] ownAccount
