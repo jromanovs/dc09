@@ -162,7 +162,7 @@ spec = do
       helps <-
         traverse
           (\command -> dc09 [] [command, "--help"])
-          ["decode", "send", "listen", "check", "probe", "key"]
+          ["decode", "send", "listen", "check", "probe", "key", "serve"]
       scripts <-
         traverse (\shell -> dc09 [] ["--" <> shell <> "-completion-script", "dc09"]) ["bash", "zsh", "fish"]
       fmap (\(code, out, _) -> code == ExitSuccess && not (null out)) (helps <> scripts)
