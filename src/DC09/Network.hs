@@ -14,6 +14,8 @@ module DC09.Network
   , closeLink
   , drain
   , serve
+  , Limits (..)
+  , defaultLimits
   , freePort
   ) where
 
@@ -58,6 +60,8 @@ import Network.Socket
   , defaultHints
   , defaultProtocol
   , getAddrInfo
+  , hostAddress6ToTuple
+  , hostAddressToTuple
   , listen
   , openSocket
   , setSocketOption
@@ -197,21 +201,41 @@ forget link = do
   writeIORef (connection link) Nothing
   writeIORef (pending link) ByteString.empty
 
+-- | How many TCP connections a receiver keeps open and for how long
+-- (RCV-11 to RCV-13). Each has a default here and an option of the
+-- command that serves.
+data Limits = Limits
+  { connections :: Int
+  -- ^ Open connections in all.
+  , perAddress :: Int
+  -- ^ Open connections from one address.
+  , idle :: NominalDiffTime
+  -- ^ Time without bytes after which a connection is closed.
+  , lifetime :: NominalDiffTime
+  -- ^ Time after which a connection is closed, whatever it sends.
+  }
+  deriving (Eq, Show)
+
+-- | 1,000 connections, 20 from one address, 60 seconds idle, 10 minutes in all.
+defaultLimits :: Limits
+defaultLimits = Limits {connections = 1000, perAddress = 20, idle = 60, lifetime = 600}
+
 -- | Waits on TCP and UDP on the port of every IPv4 address, and of every
 -- IPv6 address when the system lets it open those sockets too; calls the
 -- handler with each frame, sends the answer it gives and then runs the
 -- report it gives. A TCP connection stays open for further frames and is
--- closed after the idle time (RCV-11). 'Left' when a port cannot be
+-- closed after the idle time (RCV-11) or its lifetime (RCV-13); one over
+-- the limits is closed at once (RCV-12). 'Left' when a port cannot be
 -- opened. A report that fails ends 'serve' with its exception, after the
 -- answer was sent (CLI-03); an error of a single connection or datagram
 -- does not.
 serve ::
   Int ->
-  NominalDiffTime ->
+  Limits ->
   IO () ->
   (Protocol -> Text -> ByteString -> IO (Maybe ByteString, IO ())) ->
   IO (Either Text ())
-serve port' idle ready handler = mask $ \restore -> do
+serve port' limits ready handler = mask $ \restore -> do
   opened <- try (pair AF_INET)
   case opened of
     Left failure -> pure (Left ("cannot open port " <> Text.pack (show port') <> ": " <> describe failure))
@@ -229,13 +253,13 @@ serve port' idle ready handler = mask $ \restore -> do
       -- connections accepted included.
       atomicWriteIORef stopped True
       traverse_ (\(tcp, udp) -> close tcp >> close udp) sockets
-      readIORef clients >>= traverse_ close . snd
+      readIORef clients >>= traverse_ (close . fst) . snd
       either throwIO (pure . Right) (result :: Either SomeException ())
   where
     waiting stopped clients ended sockets = do
       for_ sockets $ \(tcp, udp) -> do
         _ <- forkIO (datagrams stopped ended udp)
-        forkIO (connections stopped clients ended tcp)
+        forkIO (accepting stopped clients ended tcp)
       takeMVar ended >>= throwIO
     pair family = bracketOnError (bound family Stream) close (\tcp -> (tcp,) <$> bound family Datagram)
     bound family kind = bracketOnError (socket family kind defaultProtocol) close $ \socket' -> do
@@ -258,29 +282,37 @@ serve port' idle ready handler = mask $ \restore -> do
       pure socket'
     -- An error of accept, such as no descriptor left, is waited out:
     -- connections already open go on, and so does the receiver.
-    connections stopped clients ended tcp = do
+    accepting stopped clients ended tcp = do
       accepted <- try (accept tcp)
       case accepted of
         Left (_ :: IOException) -> do
           done <- readIORef stopped
-          unless done (threadDelay 100000 >> connections stopped clients ended tcp)
+          unless done (threadDelay 100000 >> accepting stopped clients ended tcp)
         Right (client, peer) -> do
-          number <-
-            atomicModifyIORef' clients (\(next, open) -> ((next + 1, Map.insert next client open), next))
-          done <- readIORef stopped
-          when done (close client)
-          void $
-            forkFinally
-              (talk ended client (Text.pack (show peer)))
-              ( const
-                  (atomicModifyIORef' clients (\(next, open) -> ((next, Map.delete number open), ())) >> close client)
-              )
-          connections stopped clients ended tcp
+          let host = hostOf peer
+          taken <- atomicModifyIORef' clients (admit host client)
+          case taken of
+            Nothing -> close client -- RCV-12
+            Just number -> do
+              done <- readIORef stopped
+              when done (close client)
+              void $
+                forkFinally
+                  (talk ended client (Text.pack (show peer)))
+                  ( const
+                      (atomicModifyIORef' clients (\(next, open) -> ((next, Map.delete number open), ())) >> close client)
+                  )
+          accepting stopped clients ended tcp
+    -- A number for the connection, unless it would pass a limit (RCV-12).
+    admit host client (next, open)
+      | Map.size open >= connections limits = ((next, open), Nothing)
+      | length (filter ((== host) . snd) (Map.elems open)) >= perAddress limits = ((next, open), Nothing)
+      | otherwise = ((next + 1, Map.insert next (client, host) open), Just next)
     talk ended client peer = do
       received <- reading True client
-      conversation ended client received peer ByteString.empty
+      void (timeout (micro (lifetime limits)) (conversation ended client received peer ByteString.empty)) -- RCV-13
     conversation ended client received peer kept = do
-      got <- timeout (micro idle) (takeMVar received)
+      got <- timeout (micro (idle limits)) (takeMVar received)
       case got of
         Just (Just bytes) -> do
           let (frames, rest) = splitFrames (kept <> bytes)
@@ -346,6 +378,14 @@ freePort :: IO Int
 freePort = bracket (socket AF_INET Stream defaultProtocol) close $ \socket' -> do
   bind socket' (SockAddrInet 0 everyAddress)
   fromIntegral <$> socketPort socket'
+
+-- | The address of a peer without its port, so that connections from one
+-- machine count together (RCV-12).
+hostOf :: SockAddr -> Text
+hostOf = \case
+  SockAddrInet _ address -> Text.pack (show (hostAddressToTuple address))
+  SockAddrInet6 _ _ address _ -> Text.pack (show (hostAddress6ToTuple address))
+  other -> Text.pack (show other)
 
 -- | The IPv4 address 0.0.0.0: every address of the machine.
 everyAddress :: HostAddress

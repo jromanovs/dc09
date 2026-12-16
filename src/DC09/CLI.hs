@@ -69,9 +69,11 @@ import DC09.Frame
 import DC09.Hex (decodeHex)
 import DC09.Keychain (KeyFault (..), Keys (..), systemKeys)
 import DC09.Network
-  ( Link
+  ( Limits (..)
+  , Link
   , Received (..)
   , closeLink
+  , defaultLimits
   , drain
   , openLink
   , receiveFrame
@@ -251,6 +253,7 @@ data ListenOptions = ListenOptions
   , accountKeyNames :: [(HexNumber, Text)]
   , plainAccounts :: [HexNumber]
   , listenNames :: Maybe FilePath
+  , listenLimits :: Limits
   }
 
 data CheckOptions = CheckOptions {checkTarget :: Target, checkKeys :: [Text], checkTimeout :: NominalDiffTime}
@@ -439,6 +442,44 @@ listenOptions =
           )
       )
     <*> eventsOption
+    <*> limitsOptions
+
+-- | The limits of TCP connections, each with its default (RCV-11 to RCV-13).
+limitsOptions :: Parser Limits
+limitsOptions =
+  Limits
+    <$> option
+      (numberReader 1 100000)
+      ( long "max-connections"
+          <> metavar "N"
+          <> value (connections defaultLimits)
+          <> showDefault
+          <> help "Open TCP connections in all"
+      )
+    <*> option
+      (numberReader 1 100000)
+      ( long "max-connections-per-address"
+          <> metavar "N"
+          <> value (perAddress defaultLimits)
+          <> showDefault
+          <> help "Open TCP connections from one address"
+      )
+    <*> option
+      (secondsReader 1 3600)
+      ( long "idle-time"
+          <> metavar "SECONDS"
+          <> value (idle defaultLimits)
+          <> showDefault
+          <> help "Close a TCP connection after this time without data"
+      )
+    <*> option
+      (secondsReader 1 86400)
+      ( long "connection-lifetime"
+          <> metavar "SECONDS"
+          <> value (lifetime defaultLimits)
+          <> showDefault
+          <> help "Close a TCP connection after this time, whatever it sends"
+      )
 
 checkOptions :: Parser CheckOptions
 checkOptions =
@@ -719,7 +760,12 @@ listenCommand environment format' options =
                 )
         served <-
           try
-            (serve (port options) 60 (emit environment format' (Report.listeningRecord (port options))) handler)
+            ( serve
+                (port options)
+                (listenLimits options)
+                (emit environment format' (Report.listeningRecord (port options)))
+                handler
+            )
         case served of
           Left failure -> do
             complain environment ("the output cannot be written: " <> Text.pack (show (failure :: IOException)))
