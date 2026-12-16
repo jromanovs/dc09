@@ -1,0 +1,196 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+module DC09.WebSpec (spec) where
+
+import DC09.Generators (noon)
+import DC09.Session (Rules (..), defaultRules, newStore)
+import DC09.Web (Web (..), application)
+import Data.Aeson (Value (..), decode)
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
+import Data.Maybe (fromMaybe)
+import Data.Text qualified as Text
+import Network.HTTP.Types (Status, statusCode)
+import Network.HTTP.Types.Header (HeaderName, ResponseHeaders)
+import Network.Wai
+  ( Application
+  , Request (..)
+  , defaultRequest
+  , responseToStream
+  , setRequestBodyChunks
+  )
+import Network.Wai.Internal (ResponseReceived (..))
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+
+spec :: Spec
+spec = describe "the page of the service" $ do
+  it "SRV-06 generates a key of the length asked for, and none when the PE does not encrypt" $ do
+    app <- serviceWith defaultRules {perAddress = 4}
+    answers <-
+      traverse
+        (\bits -> post app [] ("{\"account\":null,\"keyBits\":" <> bits <> "}"))
+        ["128", "192", "256", "0"]
+    fmap (\(status, _, body) -> (statusCode status, Text.length <$> keyOf body)) answers
+      `shouldBe` [(200, Just 32), (200, Just 48), (200, Just 64), (200, Nothing)]
+  it "SRV-07 refuses a fourth test from one address with the default rules" $ do
+    app <- service
+    answers <- traverse (const (post app [] "{\"account\":null,\"keyBits\":0}")) [1 .. 4 :: Int]
+    fmap (\(status, _, body) -> (statusCode status, problemOf body)) answers
+      `shouldBe` [(200, Nothing), (200, Nothing), (200, Nothing), (429, Just "tooManyFromAddress")]
+  it
+    "SRV-08 binds a test to its browser: a Secure, HttpOnly, SameSite=Strict cookie of 128 random bits"
+    $ do
+      app <- service
+      (_, headers, _) <- post app [] ownAccount
+      fmap
+        (`ByteString.isInfixOf` cookieSet headers)
+        ["__Host-dc09=", "; Secure", "; HttpOnly", "; SameSite=Strict"]
+        `shouldBe` replicate 4 True
+  it "SRV-08 shows a test to its browser only" $ do
+    app <- service
+    (_, headers, _) <- post app [] ownAccount
+    (_, _, mine) <- get app [("Cookie", cookiePair headers)] "/test"
+    (_, _, other) <- get app [("Cookie", "__Host-dc09=00000000000000000000000000000000")] "/test"
+    fmap accountOf' [mine, other] `shouldBe` [Just "7316", Nothing]
+  it "SRV-08 refuses a request that changes a test without the page's own Origin" $ do
+    app <- service
+    (missing, _, _) <- request app "POST" [("Host", "localhost:8080")] "/test" ownAccount
+    (foreign', _, _) <-
+      request
+        app
+        "POST"
+        [("Host", "localhost:8080"), ("Origin", "https://elsewhere.example")]
+        "/test"
+        ownAccount
+    fmap statusCode [missing, foreign'] `shouldBe` [403, 403]
+  it "SRV-09 sends every answer with a policy that allows no inline script, and never to be cached" $ do
+    app <- service
+    answers <- traverse (fmap second3 . get app []) ["/", "/app.js", "/test", "/nowhere"]
+    fmap
+      (\headers -> (header "Content-Security-Policy" headers, header "Cache-Control" headers))
+      answers
+      `shouldSatisfy` all (\(policy, cache) -> "default-src 'none'" `ByteString.isPrefixOf` policy && cache == "no-store")
+  it "SRV-09 has no inline script in the page: data of frames reach it as JSON only" $ do
+    app <- service
+    (_, _, page) <- get app [] "/"
+    ( ByteString.isInfixOf "<script src=\"/app.js\"" (Lazy.toStrict page)
+      , ByteString.isInfixOf "<script>" (Lazy.toStrict page)
+      )
+      `shouldBe` (True, False)
+  it "SRV-02 refuses the account of a running test to a second browser, and says until when" $ do
+    app <- service
+    _ <- post app [] ownAccount
+    (status, _, body) <- post app [] ownAccount
+    (statusCode status, problemOf body) `shouldBe` (409, Just "busy")
+  it "SRV-03 ends the test when its visitor asks, and the account is free again" $ do
+    app <- service
+    (_, headers, _) <- post app [] ownAccount
+    _ <- request app "POST" (origin <> [("Cookie", cookiePair headers)]) "/test/end" ""
+    (_, _, after) <- get app [("Cookie", cookiePair headers)] "/test"
+    (status, _, _) <- post app [] ownAccount
+    (accountOf' after, statusCode status) `shouldBe` (Nothing, 200)
+  where
+    ownAccount = "{\"account\":\"7316\",\"keyBits\":0}"
+    second3 (_, headers, _) = headers
+
+-- | The application with a fixed clock and random bytes that differ on
+-- every call.
+service :: IO Application
+service = serviceWith defaultRules
+
+serviceWith :: Rules -> IO Application
+serviceWith rules' = do
+  store <- newStore
+  counter <- newIORef (0 :: Int)
+  let random size = do
+        n <- atomicModifyIORef' counter (\c -> (c + 1, c))
+        pure (ByteString.pack (take size (cycle [fromIntegral n, 7, 13, 101])))
+  pure (application (Web store rules' (pure noon) random 5000))
+
+origin :: ResponseHeaders
+origin =
+  [ ("Host", "localhost:8080")
+  , ("Origin", "http://localhost:8080")
+  , ("Content-Type", "application/json")
+  ]
+
+post ::
+  Application -> ResponseHeaders -> ByteString -> IO (Status, ResponseHeaders, Lazy.ByteString)
+post app headers = request app "POST" (origin <> headers) "/test"
+
+get :: Application -> ResponseHeaders -> ByteString -> IO (Status, ResponseHeaders, Lazy.ByteString)
+get app headers path = request app "GET" headers path ""
+
+-- | Calls the application with the request and collects its answer.
+request ::
+  Application ->
+  ByteString ->
+  ResponseHeaders ->
+  ByteString ->
+  ByteString ->
+  IO (Status, ResponseHeaders, Lazy.ByteString)
+request app method headers path body = do
+  sent <- newIORef False
+  let (rawPath, rawQuery) = ByteString.break (== 63) path
+      chunk = readIORef sent >>= \done -> if done then pure "" else writeIORef sent True >> pure body
+      given =
+        setRequestBodyChunks
+          chunk
+          defaultRequest
+            { requestMethod = method
+            , rawPathInfo = rawPath
+            , rawQueryString = rawQuery
+            , pathInfo =
+                filter
+                  (not . Text.null)
+                  (Text.splitOn "/" (Text.pack (fmap (toEnum . fromIntegral) (ByteString.unpack rawPath))))
+            , requestHeaders = headers
+            }
+  answer <- newIORef Nothing
+  _ <- app given $ \response -> do
+    let (status, headers', streaming) = responseToStream response
+    collected <- newIORef mempty
+    streaming $ \body' -> body' (\built -> modifyIORef' collected (<> Builder.toLazyByteString built)) (pure ())
+    bytes <- readIORef collected
+    writeIORef answer (Just (status, headers', bytes))
+    pure ResponseReceived
+  fromMaybe (toEnum 500, [], "") <$> readIORef answer
+
+header :: HeaderName -> ResponseHeaders -> ByteString
+header name headers = fromMaybe "" (lookup name headers)
+
+cookieSet :: ResponseHeaders -> ByteString
+cookieSet = header "Set-Cookie"
+
+-- | The name and value of the cookie set, as a browser sends it back.
+cookiePair :: ResponseHeaders -> ByteString
+cookiePair = ByteString.takeWhile (/= 59) . cookieSet
+
+field :: Text.Text -> Lazy.ByteString -> Maybe Value
+field name body = case decode body of
+  Just (Object fields) -> KeyMap.lookup (Key.fromText name) fields
+  _ -> Nothing
+
+accountOf' :: Lazy.ByteString -> Maybe Text.Text
+accountOf' body = case field "test" body of
+  Just (Object test) -> case KeyMap.lookup "account" test of
+    Just (String account) -> Just account
+    _ -> Nothing
+  _ -> Nothing
+
+keyOf :: Lazy.ByteString -> Maybe Text.Text
+keyOf body = case field "test" body of
+  Just (Object test) -> case KeyMap.lookup "key" test of
+    Just (String key) -> Just key
+    _ -> Nothing
+  _ -> Nothing
+
+problemOf :: Lazy.ByteString -> Maybe Text.Text
+problemOf body = case field "problem" body of
+  Just (String problem) -> Just problem
+  _ -> Nothing

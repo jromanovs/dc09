@@ -100,6 +100,7 @@ test-suite spec
     DC09.SessionSpec
     DC09.TimestampSpec
     DC09.TransmitterSpec
+    DC09.WebSpec
 
   build-tool-depends: hspec-discover:hspec-discover >=2.11 && <2.12
   build-depends:
@@ -109,10 +110,12 @@ test-suite spec
     containers,
     dc09,
     hspec >=2.11 && <2.12,
+    http-types,
     optparse-applicative,
     QuickCheck >=2.18 && <2.19,
     text,
     time,
+    wai,
 
 -- The program on sockets of this machine (CONTRIBUTING.md).
 test-suite integration
