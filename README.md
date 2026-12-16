@@ -94,8 +94,10 @@ proxy reports, not by the proxy's own.
 
 On a server the `Dockerfile` and `config/deploy.yml` run the service with
 Kamal 2: the page behind kamal-proxy with HTTPS, the DC-09 port published
-by the container. `kamal setup` deploys it the first time, `kamal deploy`
-after a change.
+by the container. `kamal setup` deploys it the first time. Two containers
+cannot both publish port 15000, and Kamal starts the new one before it
+stops the old one, so a later deployment is `kamal app stop` and then
+`kamal deploy`; the service is unreachable meanwhile.
 
 ## For whom
 

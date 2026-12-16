@@ -10,6 +10,9 @@ servers:
   web:
     hosts:
       - patrol-call-system
+    # Published by the container: a second one cannot take the port while
+    # the first runs, so a later deployment is `kamal app stop`, then
+    # `kamal deploy` (README, "Test service").
     options:
       publish:
         - "15000:15000/tcp"
