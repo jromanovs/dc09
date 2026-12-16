@@ -1,0 +1,6 @@
+.git
+.hie
+dist-newstyle
+dist-doctest
+*.tix
+lcov.info

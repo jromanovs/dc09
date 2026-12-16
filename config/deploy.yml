@@ -1,0 +1,39 @@
+# The test service on one server with Kamal 2: the page behind kamal-proxy
+# with HTTPS, the DC-09 port published by the container itself, as the
+# proxy carries HTTP only. The command is the CMD of the Dockerfile.
+service: dc09
+image: dc09
+
+# The server is named by its SSH alias; its address lives only in the
+# deploying user's ~/.ssh/config.
+servers:
+  web:
+    hosts:
+      - patrol-call-system
+    options:
+      publish:
+        - "15000:15000/tcp"
+        - "15000:15000/udp"
+
+# A Let's Encrypt certificate for the host; the page has no /up, so the
+# health check asks for the page itself.
+proxy:
+  ssl: true
+  host: dc09.romanov.dev
+  app_port: 8080
+  healthcheck:
+    path: /
+
+# Kamal's own registry on the deploying machine, reached over SSH: no
+# password of a registry is needed.
+registry:
+  server: localhost:5555
+
+# The server is amd64: the image is built on it.
+builder:
+  arch: amd64
+  remote: ssh://deploy@patrol-call-system
+
+# Containers are managed by a non-root user in the docker group.
+ssh:
+  user: deploy
