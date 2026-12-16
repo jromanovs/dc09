@@ -67,7 +67,7 @@ pageHtml =
     , "<tbody id=\"rows\"></tbody>"
     , "</table>"
     , "<p id=\"empty\" class=\"note\">No messages yet. If the PE has already sent one, check the address, port and account in the PE.</p>"
-    , "<p class=\"note\">Details show the fields SIA DC-09 lists for a receiver simulator (section 19.1.1) and the address the message came from. Times are by the clock of your computer.</p>"
+    , "<p class=\"note\">Details show the fields SIA DC-09 lists for a receiver simulator (section C.1.1) and the address the message came from. Times are by the clock of your computer.</p>"
     , "</section>"
     , "</main>"
     , "</body>"

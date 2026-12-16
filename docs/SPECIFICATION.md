@@ -389,7 +389,7 @@ Not settled by the standard; "reported" with what happened, not judged:
 
 ## 12. Test service
 
-`dc09 serve PORT` is the receiver simulator of section 19.1.1 of the
+`dc09 serve PORT` is the receiver simulator of section C.1.1 of the
 standard, run on a server: premises equipment (PE) in the field sends to
 it, and the installer sees on one web page what arrived and how it was
 answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
