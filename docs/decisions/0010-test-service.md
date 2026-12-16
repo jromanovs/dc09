@@ -6,7 +6,7 @@
 ## Context
 
 A PE in the field, often on a mobile network, cannot reach the laptop of
-its installer, so `listen` on that laptop cannot test it. Section 19.1.1 of
+its installer, so `listen` on that laptop cannot test it. Section C.1.1 of
 the standard describes a receiver simulator for testing a PE. Many
 installers may test at once, and none may see or disturb another's test.
 
@@ -33,6 +33,9 @@ of frames are those of `listen`.
 
 - Four libraries more: stm, warp, wai and http-types, and what warp needs.
 - The pure core does not change; the service is one more shell around it.
+  The shell grows by three modules with input and output: `DC09.Session`
+  keeps the tests, `DC09.Service` answers their frames and `DC09.Web`
+  serves the page.
 - An account and a key are a test's only binding to its visitor: a plain
   frame with a guessed account can reach a test. The page shows the
   sender's address of every frame.

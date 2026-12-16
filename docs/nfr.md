@@ -71,7 +71,8 @@ characteristics of ISO/IEC 25010:2011.
   Check: `jscpd --min-tokens 50 --threshold 3`.
 - At least 85 % of the changed lines are covered by tests. Check:
   `diff-cover` on the HPC report.
-- Input and output stay in the three modules of decision 0003. Check:
+- Input and output stay in the six modules of the shell: the three of
+  decision 0003 and the three of decision 0010. Check:
   `.hlint.yaml` restricts the network, process, environment and random
   modules to them, allows `getCurrentTime` only in the command-line
   module, and bans the input and output functions of the Prelude
