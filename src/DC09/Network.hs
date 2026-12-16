@@ -16,6 +16,7 @@ module DC09.Network
   , serve
   , Limits (..)
   , defaultLimits
+  , hostOf
   , freePort
   ) where
 

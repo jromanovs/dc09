@@ -39,6 +39,7 @@ library
     DC09.Hex
     DC09.Keychain
     DC09.Network
+    DC09.Page
     DC09.Receiver
     DC09.Refusal
     DC09.Report
@@ -48,6 +49,7 @@ library
     DC09.Timestamp
     DC09.Transmitter
     DC09.Transport
+    DC09.Web
     DC09.Windows1252
 
   other-modules: Paths_dc09
@@ -58,6 +60,7 @@ library
     bytestring >=0.12 && <0.13,
     containers >=0.7 && <0.8,
     crypton >=1.1 && <1.2,
+    http-types >=0.12 && <0.13,
     megaparsec >=9.7 && <9.9,
     network >=3.2.9 && <3.3,
     optparse-applicative >=0.19 && <0.20,
@@ -65,6 +68,8 @@ library
     text >=2.1 && <2.2,
     time >=1.12 && <1.13,
     typed-process >=0.2.13 && <0.3,
+    wai >=3.2 && <3.3,
+    warp >=3.4 && <3.5,
 
 executable dc09
   import: warnings
