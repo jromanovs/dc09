@@ -268,6 +268,7 @@ data ServeOptions = ServeOptions
   { servePort :: Int
   , webPort :: Int
   , webHost :: String
+  , behindProxy :: Bool
   , serveRules :: Session.Rules
   , serveLimits :: Limits
   , serveNames :: Maybe FilePath
@@ -480,6 +481,11 @@ serveOptions =
           <> value "127.0.0.1"
           <> showDefault
           <> help "The address the page listens on; 0.0.0.0 for every address"
+      )
+    <*> switch
+      ( long "behind-proxy"
+          <> help
+            "Count a visitor by the last address of X-Forwarded-For: only for a page that a proxy alone reaches"
       )
     <*> rulesOptions
     <*> limitsOptions
@@ -869,7 +875,14 @@ serveCommand environment format' options =
     outcome <- newEmptyMVar
     let finish = void . tryPutMVar outcome
         handler = frameHandler store (serveRules options) (now environment) (randomBytes environment) names
-        web = Web store (serveRules options) (now environment) (randomBytes environment) (servePort options)
+        web =
+          Web
+            store
+            (serveRules options)
+            (now environment)
+            (randomBytes environment)
+            (servePort options)
+            (behindProxy options)
         ready = emit environment format' (Report.listeningRecord (servePort options))
         pageReady =
           say

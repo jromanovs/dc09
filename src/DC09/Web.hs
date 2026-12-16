@@ -41,6 +41,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isHexDigit)
+import Data.Maybe (fromMaybe)
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -69,6 +70,8 @@ data Web = Web
   , random :: Int -> IO ByteString
   , receiverPort :: Int
   -- ^ The DC-09 port, shown to the visitor.
+  , behindProxy :: Bool
+  -- ^ Whether only a proxy reaches the page (SRV-11).
   }
 
 -- | The page and its requests.
@@ -113,7 +116,7 @@ starting web request' = do
       offered <- case choice of
         Nothing -> Free . candidates <$> random web 40
         Just account' -> pure (Own account')
-      started <- startIn (store web) (rules web) clock (hostOf (remoteHost request')) name key' offered
+      started <- startIn (store web) (rules web) clock (visitorAddress web request') name key' offered
       pure $ case started of
         Right session -> json status200 (state web clock 0 (Just session)) [("Set-Cookie", cookie (rules web) name)]
         Left (Busy until') -> json status409 (object ["problem" .= ("busy" :: Text), "until" .= until']) []
@@ -126,6 +129,18 @@ starting web request' = do
       | otherwise = do
           bytes <- random web (bits `div` 8)
           pure ((,decodeLatin1 (encodeHex bytes)) <$> makeKey bytes)
+
+-- | The address a visitor's tests are counted by (SRV-07). Behind a
+-- proxy every connection comes from the proxy, which writes the address it
+-- was reached from last in @X-Forwarded-For@ (SRV-11); a visitor who sends
+-- the header to a page reached directly does not choose their address.
+visitorAddress :: Web -> Request -> Text
+visitorAddress web request' = fromMaybe (hostOf (remoteHost request')) $ do
+  guard (behindProxy web)
+  forwarded <- lookup "X-Forwarded-For" (requestHeaders request')
+  let address = Text.strip (Text.takeWhileEnd (/= ',') (decodeLatin1 forwarded))
+  guard (not (Text.null address))
+  pure address
 
 -- | The account asked for (none: the service chooses one) and the length
 -- of the key in bits; 'Left' for an account that is not 3 to 16
