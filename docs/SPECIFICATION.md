@@ -170,8 +170,16 @@ answer, or no answer, with the decoded frame or the refusal for printing.
   stream is cut into reads. When the byte there is something else, the
   frame ends at the first carriage return and is refused for its length.
   The connection stays open for further frames and is closed after 60
-  seconds without data, a setting. Over UDP each datagram is one frame
-  (5.3); a line feed after its carriage return is dropped.
+  seconds without data (option `--idle-time`). Over UDP each datagram is
+  one frame (5.3); a line feed after its carriage return is dropped.
+- **RCV-12** At most 1,000 TCP connections are open at once, and at most
+  20 from one address (options `--max-connections` and
+  `--max-connections-per-address`). A connection over either limit is
+  closed as soon as it is accepted; the connections already open are
+  answered as before.
+- **RCV-13** A TCP connection is closed 600 seconds after it was opened,
+  whatever it sends (option `--connection-lifetime`), so that a sender of
+  a byte now and then cannot hold it without end.
 
 ## 7. Transmitter
 
