@@ -73,7 +73,7 @@ spec = describe "the page of the service" $ do
     fmap statusCode [missing, foreign'] `shouldBe` [403, 403]
   it "SRV-09 sends every answer with a policy that allows no inline script, and never to be cached" $ do
     app <- service
-    answers <- traverse (fmap second3 . get app []) ["/", "/app.js", "/test", "/nowhere"]
+    answers <- traverse (fmap second3 . get app []) ["/", "/app.css", "/app.js", "/test", "/nowhere"]
     fmap
       (\headers -> (header "Content-Security-Policy" headers, header "Cache-Control" headers))
       answers
