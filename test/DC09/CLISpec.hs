@@ -68,6 +68,9 @@ spec =
         , ["serve", "5000", "--tests-per-address", "x"]
         ]
         `shouldBe` [True, True, False, False, False]
+    it "SRV-11 serve takes --behind-proxy, a switch without a value" $
+      fmap parses [["serve", "5000", "--behind-proxy"], ["serve", "5000", "--behind-proxy", "yes"]]
+        `shouldBe` [True, False]
     it
       "CLI-03 --account-key of listen takes an account of 3 to 16 digits and a key name, and refuses anything else"
       $ fmap

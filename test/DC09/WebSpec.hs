@@ -46,6 +46,17 @@ spec = describe "the page of the service" $ do
     fmap (\(status, _, body) -> (statusCode status, problemOf body)) answers
       `shouldBe` [(200, Nothing), (200, Nothing), (200, Nothing), (429, Just "tooManyFromAddress")]
   it
+    "SRV-11 behind a proxy counts tests by the last address of X-Forwarded-For, and without the option by the connection"
+    $ do
+      let start app address =
+            (\(status, _, _) -> statusCode status)
+              <$> post app [("X-Forwarded-For", address)] "{\"account\":null,\"keyBits\":0}"
+      behind <- serviceProxied True defaultRules {perAddress = 1}
+      proxied <- traverse (start behind) ["198.51.100.1", "198.51.100.2", "203.0.113.9, 198.51.100.1"]
+      direct <- serviceProxied False defaultRules {perAddress = 1}
+      unproxied <- traverse (start direct) ["198.51.100.1", "198.51.100.2"]
+      (proxied, unproxied) `shouldBe` ([200, 200, 429], [200, 429])
+  it
     "SRV-08 binds a test to its browser: a Secure, HttpOnly, SameSite=Strict cookie of 128 random bits"
     $ do
       app <- service
@@ -121,13 +132,17 @@ service :: IO Application
 service = serviceWith defaultRules
 
 serviceWith :: Rules -> IO Application
-serviceWith rules' = do
+serviceWith = serviceProxied False
+
+-- | The application, reached through a proxy or not (SRV-11).
+serviceProxied :: Bool -> Rules -> IO Application
+serviceProxied behind rules' = do
   store <- newStore
   counter <- newIORef (0 :: Int)
   let random size = do
         n <- atomicModifyIORef' counter (\c -> (c + 1, c))
         pure (ByteString.replicate size (fromIntegral n))
-  pure (application (Web store rules' (pure noon) random 5000))
+  pure (application (Web store rules' (pure noon) random 5000 behind))
 
 origin :: ResponseHeaders
 origin =
