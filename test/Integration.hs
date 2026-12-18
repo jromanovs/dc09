@@ -384,6 +384,16 @@ spec = do
       (code, _, _) <- dc09 keyring ["send", local port, "--account", "1234", "--key", "k128"]
       said <- readIORef heard
       (code, mentions ["NAK", "*ACK"] said) `shouldBe` (ExitSuccess, True)
+  describe "listener in JSON" $
+    around (withListenerFrom id ["--format", "json"]) $
+      it "CLI-06 listen prints in JSON the port first, then per frame protocol, peer, received and answer" $
+        \(port, heard) -> do
+          _ <- dc09 [] ["send", local port, "--account", "1234"]
+          said <- readIORef heard
+          let objects = [fields | Just (Object fields) <- fmap (decodeStrict . encodeUtf8) said]
+              framed fields = all (`KeyMap.member` fields) ["protocol", "peer", "received", "answer"]
+          (fmap (KeyMap.member "listening") (take 1 objects), fmap framed (take 1 (drop 1 objects)))
+            `shouldBe` ([True], [True])
   describe "check whose clock is wrong" $ around withListener $ do
     it "CHK-10 check learns the receiver's clock before the first encrypted case, so CHK-10 passes" $ \(port, _) -> do
       -- The clock of check stands at noon of 1 January 2026.

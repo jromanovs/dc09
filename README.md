@@ -16,18 +16,19 @@ receivers; none of them judges a receiver's answers against these rules.
 
 ## What it does
 
-- `dc09 decode` explains a captured frame field by field and decrypts it
-  with a key.
+- `dc09 decode` explains a captured frame field by field, decrypts it
+  with a key and shows its pad.
 - `dc09 send` acts as a transmitter: builds an event or a supervision
   message, sends it and explains the answer.
-- `dc09 listen` acts as a receiver and prints every frame and its answer.
+- `dc09 listen` acts as a receiver and prints every frame and its answer;
+  it can force its answers to show how a transmitter repeats a frame.
 - `dc09 check` runs a list of cases against a receiver and gives a verdict
   per case with the sections of the standard it follows.
 - `dc09 probe` sends one supervision message and exits with a code a
   monitoring system can read.
 - `dc09 serve` is a receiver with a web page for testing premises
   equipment (PE) in the field: many visitors at once, each with an account
-  of their own.
+  of their own and answers they may force.
 - `dc09 key set` stores a key in the macOS keychain.
 
 The library holds the protocol as pure functions: frame, checksum, cipher,
@@ -35,12 +36,28 @@ timestamp, and the decisions of a receiver and of a transmitter. Sockets,
 the keychain, the clock, the random source and the terminal are reached
 from three modules only (decision 0003).
 
+## Download
+
+Executables for Linux x86_64 (glibc 2.35 or later, with the packages
+`libgmp10` and `libffi8`), macOS arm64 and Windows x86_64 are on the
+[releases page](../../releases) of this repository, each with a SHA-256
+checksum and a build provenance attestation:
+`gh attestation verify FILE --repo OWNER/dc09`.
+
+They are not signed with a developer certificate, so the system asks
+before the first run. On macOS allow this one file in System Settings,
+Privacy & Security, Open Anyway, or remove its download mark:
+`xattr -d com.apple.quarantine dc09`. On Windows, SmartScreen offers
+"More info", then "Run anyway". Outside macOS a key comes only from the
+variable `DC09_KEY_<NAME>`.
+
 ## Use
 
 ```sh
 dc09 key set panel             # security prompts for the key
 dc09 listen 5000 --account-key 1234=panel --allow-plain 1234
 dc09 send 127.0.0.1:5000 --account 1234 --key panel
+dc09 listen 5000 --answer nak --answer-count 1   # NAK to the first frame
 dc09 check 127.0.0.1:5000 --account 1234 --key panel --protocol udp
 dc09 probe 127.0.0.1:5000 --account 1234 --timeout 5
 dc09 decode --file frame.txt --key panel --events names.txt
@@ -60,6 +77,24 @@ dc09 decode --hex 0A3334...
   `--format json`. Text is coloured on a terminal; `--color never` or the
   variable `NO_COLOR` turns colour off, `--color always` keeps it in a
   pipe.
+- `listen --answer silence|nak|duh|wrong-checksum|wrong-length` answers
+  every frame the rules answer that way instead, `--answer-count N` only
+  the first N; an answer, a wrong checksum and a frame that does not
+  decrypt still get none.
+- A script can read what `listen` hears: the first JSON line names the
+  port, then each line holds `protocol`, `peer`, `received` and `answer`.
+
+  ```sh
+  dc09 listen 5000 --allow-plain 1234 --format json |
+    jq -c --unbuffered 'select(.received.token) |
+      {peer, account: .received.account, data: .received.data, answer: .answer.token}'
+  ```
+
+  A line is printed after its answer is sent, and a line that cannot be
+  written ends `listen`: an acknowledged frame can be missing from the
+  output. dc09 stores no events; a script that passes them on keeps them
+  itself.
+
 - `check` ends with the counts of the verdicts, each failed case with its
   reason, and the cases reported (not judged) and not run; in JSON
   the same lists, `failedCases`, `reportedCases` and `notRunCases`.

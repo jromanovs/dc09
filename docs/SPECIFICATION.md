@@ -301,7 +301,11 @@ send a frame, report success, report failure.
   one red, a reported case yellow and a case not run dim; a count of
   zero has no colour. JSON has no colour. In text, a control character (code below 0x20, or 0x7F to 0x9F)
   is written as `\xHH`, so the data of a frame cannot move the cursor or
-  start a line of its own; JSON escapes such characters itself.
+  start a line of its own; JSON escapes such characters itself. In JSON
+  `listen` prints `{"listening": PORT}` first, then one object a frame:
+  `protocol`, `peer`, `received` (the fields of the frame with its `pad`
+  and `event`, or the refusal: `field`, `position`, `reason`) and `answer`
+  (the fields of the answer, or null).
 - **CLI-07** Exit codes:
   - `0`: success; for `check`, every judged case passed and the receiver
     answered after every case; for `decode`, a frame read with a right
