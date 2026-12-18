@@ -19,7 +19,8 @@ jobs:
   build:
     name: executable for ${{ matrix.name }}
     strategy:
-      fail-fast: true
+      # Every system reports, also when another fails.
+      fail-fast: false
       matrix:
         include:
           # Ubuntu 22.04 has glibc 2.35, so the file starts on that and later
@@ -72,7 +73,8 @@ jobs:
       # frame.
       - name: Smoke test
         run: |
-          program=$(ls "dc09-${{ matrix.name }}"/dc09 "dc09-${{ matrix.name }}"/dc09.exe 2>/dev/null | head -n 1)
+          program="dc09-${{ matrix.name }}/dc09"
+          [ -f "$program" ] || program="$program.exe"
           "$program" --version
           "$program" decode --hex 0A3637394130303343225349412D444353223030303252314C3233322337383931395B2337383931397C4E46413132395D5F31343A31323A30342C30392D32352D323032360D
 
