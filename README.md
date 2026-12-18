@@ -1,17 +1,18 @@
 # dc09
 
-A command-line tool and a Haskell library for SIA DC-09, the protocol alarm
-panels use to report events to monitoring centres over TCP and UDP.
+A command-line tool and a Haskell library for SIA DC-09, the protocol by
+which premises equipment (PE) reports events to monitoring centres over TCP
+and UDP.
 
 ## Why
 
-A panel sends an event and waits for an answer. A receiver that answers the
-wrong way, or not at all, does not show an error: the panel retries, gives
+A PE sends an event and waits for an answer. A receiver that answers the
+wrong way, or not at all, does not show an error: the PE retries, gives
 up or keeps a wrong clock, and the alarm arrives late or never. Receivers
 differ exactly where the protocol sets error rules: a damaged checksum, an
 unknown token, a stale timestamp, a wrong key. The open-source DC-09
-projects found by a search of GitHub code in December 2026 simulate panels
-or receivers; none of them judges a receiver's answers against these rules.
+projects found by a search of GitHub code in December 2026 simulate PE or
+receivers; none of them judges a receiver's answers against these rules.
 
 ## What it does
 
@@ -101,7 +102,7 @@ stops the old one, so a later deployment is `kamal app stop` and then
 
 ## For whom
 
-- An integrator connecting a new panel to a receiver.
+- An integrator connecting new premises equipment to a receiver.
 - A developer of a receiver who wants its error rules checked in CI.
 - An operator of a monitoring centre who wants each receiver input probed.
 

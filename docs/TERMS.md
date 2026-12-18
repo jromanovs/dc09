@@ -3,8 +3,8 @@
 One word for one thing, in code, tests and documents. The standard's
 abbreviation is given where it differs.
 
-- **Transmitter**: the alarm panel or communicator that sends frames
-  (premises equipment, PE). In code: `Transmitter`.
+- **Transmitter**: the premises equipment (PE) that sends frames. In code:
+  `Transmitter`.
 - **Receiver**: the program in the monitoring centre that receives frames
   and answers them (central station receiver, CSR). In code: `Receiver`.
 - **Frame**: one message on the wire, from the line feed to the carriage

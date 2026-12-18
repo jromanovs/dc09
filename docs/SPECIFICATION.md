@@ -8,7 +8,7 @@ carries the identifier of the requirement it checks in its description, so
 
 ## 1. Subject
 
-An alarm panel or communicator, the **transmitter**, reports to a
+The premises equipment (PE), the **transmitter**, reports to a
 **receiver** in a monitoring centre. Each report is one **frame**; the
 receiver answers each frame with an acknowledgement, a negative
 acknowledgement, an unable acknowledgement, or no answer. The tool plays
