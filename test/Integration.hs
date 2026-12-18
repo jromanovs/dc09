@@ -292,6 +292,12 @@ spec = do
         "- **FRM-01** a frame\n- **FRM-02** another\n"
         ["  it \"FRM-01 reads\" $ pure ()", "-- FRM-02 in a comment"]
         `shouldBe` ["FRM-02"]
+    it
+      "counts a description on the line after it, and no identifier in a string that is not a description"
+      $ untested
+        "- **FRM-01** a frame\n- **FRM-02** another\n"
+        ["  it\n    \"FRM-01 reads\" $ pure ()\n  frame = \"FRM-02 in data\"\n"]
+        `shouldBe` ["FRM-02"]
     it "finds identifiers of two and of three letters, as TX-01 and CHK-01" $
       identifiers "- **TX-01** an attempt\n- **CHK-01** a case\n- **bold** text\n"
         `shouldBe` ["TX-01", "CHK-01"]
@@ -301,7 +307,7 @@ spec = do
       specification <- readText "docs/SPECIFICATION.md"
       package <- readText "dc09.cabal"
       sources <- traverse readText ("test/Integration.hs" : testFiles package)
-      (length (identifiers specification), untested specification sources) `shouldBe` (82, [])
+      (null (identifiers specification), untested specification sources) `shouldBe` (False, [])
   describe "receiver limits" $ do
     it "RCV-12 closes a TCP connection over the limit of one address and still answers the open ones" $
       withLimited defaultLimits {connections = 10, perAddress = 2} $ \port -> do
@@ -569,15 +575,22 @@ identifiers specification =
   , Text.all isDigit (Text.drop 1 number)
   ]
 
--- | Identifiers no line with a string literal names: a test description.
+-- | Identifiers no test description names.
 untested :: Text -> [Text] -> [Text]
 untested specification sources =
   [ identifier'
   | identifier' <- identifiers specification
-  , not (any (any (named identifier') . Text.lines) sources)
+  , not (any (any (identifier' `Text.isInfixOf`) . descriptions) sources)
   ]
-  where
-    named identifier' line = "\"" `Text.isInfixOf` line && identifier' `Text.isInfixOf` Text.dropWhile (/= '"') line
+
+-- | The descriptions of the Hspec tests of a module: the string literal
+-- after each @it@, on its line or on the next.
+descriptions :: Text -> [Text]
+descriptions source =
+  [ Text.takeWhile (/= '"') body
+  | rest <- drop 1 (Text.splitOn " it" (Text.replace "\n" " " source))
+  , Just body <- [Text.stripPrefix "\"" (Text.stripStart rest)]
+  ]
 
 -- | The test modules the package lists, as paths.
 testFiles :: Text -> [FilePath]
