@@ -327,16 +327,16 @@ model context =
 
 -- | The answer the receiver function gives to a frame at the given time.
 expect :: Context -> UTCTime -> ByteString -> Maybe Frame
-expect context clock bytes =
-  fst
-    <$> answer (receive (model context) clock (ByteString.replicate 16 0) (received' (protocol context)))
+expect context clock bytes = case protocol context of
+  -- Over TCP the receiver cuts the stream into frames first (RCV-11). When
+  -- it cuts none, as for a length field past the end (CHK-15), it waits for
+  -- more bytes and gives no answer.
+  Tcp -> case splitFrames bytes of
+    (first : _, _) -> answerTo first
+    ([], _) -> Nothing
+  Udp -> answerTo bytes
   where
-    -- Over TCP the receiver cuts the stream into frames first (RCV-11).
-    received' = \case
-      Tcp -> case splitFrames bytes of
-        (first : _, _) -> first
-        ([], _) -> bytes
-      Udp -> bytes
+    answerTo = fmap fst . answer . receive (model context) clock (ByteString.replicate 16 0)
 
 -- | Compares an answer received with the answer expected: the checksum,
 -- the token, the sequence, the receiver number, the prefix and the account;

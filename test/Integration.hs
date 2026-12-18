@@ -220,6 +220,9 @@ spec = do
       take 1 out `shouldSatisfy` mentions ["127.0.0.1", "#1234"]
       out `shouldSatisfy` mentions ["CHK-01", "CHK-12", "CHK-20", "passed", "reported", "not run"]
       code `shouldBe` ExitSuccess
+    it "CHK-15 over TCP agrees with listen, which waits for the byte the length field names" $ \(port, _) -> do
+      (_, out, _) <- dc09 keyring (checkArguments port "tcp")
+      filter ("expected, no answer received" `Text.isInfixOf`) out `shouldBe` []
     it "CLI-04 check sends the NULL after a case over TCP on a new connection (section 10)" $ \(port, heard) -> do
       _ <- dc09 keyring (checkArguments port "tcp")
       said <- readIORef heard

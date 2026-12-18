@@ -133,6 +133,14 @@ spec = do
         (fmap (either (const False) (\e -> lengthReceived e /= ByteString.length (counted e)) . readEnvelope))
         (sentBytes "CHK-15")
         `shouldBe` [[True]]
+    it
+      "CHK-15 over TCP expects no answer, as a listener waits for the byte the length field names; over UDP DUH"
+      $ ( answers "CHK-15"
+        , [ fmap (fmap summary . expect context {protocol = Udp} noon) bytes
+          | bytes <- sentBytesOver Udp "CHK-15"
+          ]
+        )
+        `shouldBe` ([[Nothing]], [[Just (Duh, False, 15)]])
     it "CHK-16 sends an encrypted frame without a timestamp" $
       fmap (fmap (isLeft . decode (const [testKey]))) (sentBytes "CHK-16") `shouldBe` [[True]]
     it "CHK-17 sends an encrypted frame again, unchanged" $
