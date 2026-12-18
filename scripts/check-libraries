@@ -2,7 +2,8 @@
 # The executable links only to the system libraries of nfr.md, Portability:
 #   macOS    libraries under /usr/lib and /System/Library;
 #   Linux    libraries of the packages libc6, libgmp10 and libffi8;
-#   Windows  DLLs of %SystemRoot%\System32.
+#   Windows  DLLs of %SystemRoot%\System32, and the API sets api-ms-win-*
+#            and ext-ms-* that Windows 10 and later map to its own DLLs.
 # Prints each library with its verdict and exits with 1 when one is outside.
 #
 # Usage: scripts/check-libraries EXECUTABLE
@@ -69,6 +70,9 @@ MINGW* | MSYS* | CYGWIN*)
   while read -r dll; do
     if [ -f "$system32/$dll" ]; then
       verdict "$dll" yes
+    elif [[ "$dll" == api-ms-win-* || "$dll" == ext-ms-* ]]; then
+      # An API set has no file of its own: Windows resolves it.
+      verdict "$dll (API set)" yes
     else
       verdict "$dll" no
     fi

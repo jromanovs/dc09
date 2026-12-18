@@ -62,7 +62,8 @@ characteristics of ISO/IEC 25010:2011.
   Python, no shared Haskell libraries. It links only to system libraries:
   on macOS those under `/usr/lib` and `/System/Library`; on Linux those of
   the packages `libc6`, `libgmp10` and `libffi8`, with glibc 2.35 or later;
-  on Windows the DLLs of `System32`. Check: `scripts/check-libraries` in
+  on Windows the DLLs of `System32` and the API sets (`api-ms-win-*`)
+  that Windows 10 and later resolve. Check: `scripts/check-libraries` in
   the release job, with `otool -L`, `ldd` and `dpkg -S`, or `objdump -p`.
 
 ## Maintainability

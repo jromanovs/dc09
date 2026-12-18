@@ -39,7 +39,7 @@ from three modules only (decision 0003).
 ## Download
 
 Executables for Linux x86_64 (glibc 2.35 or later, with the packages
-`libgmp10` and `libffi8`), macOS arm64 and Windows x86_64 are on the
+`libgmp10` and `libffi8`), macOS arm64 and Windows 10 or later, x86_64, are on the
 [releases page](../../releases) of this repository, each with a SHA-256
 checksum and a build provenance attestation:
 `gh attestation verify FILE --repo OWNER/dc09`.

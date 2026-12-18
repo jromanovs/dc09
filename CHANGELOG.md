@@ -16,7 +16,7 @@ The first release: a library and seven commands for SIA DC-09 (2021).
 - `key` keeps keys in the macOS keychain; elsewhere they come from
   `DC09_KEY_<NAME>`.
 - Executables for Linux x86_64 (glibc 2.35 or later), macOS arm64 and
-  Windows x86_64, with SHA-256 checksums and a build provenance
+  Windows 10 or later (x86_64), with SHA-256 checksums and a build provenance
   attestation; they are not signed by a developer certificate.
 - CI on Linux, macOS and Windows, and an exchange of frames with
   artis101/sia-dc09-dev-receiver in both directions.
