@@ -181,6 +181,15 @@ answer, or no answer, with the decoded frame or the refusal for printing.
 - **RCV-13** A TCP connection is closed 600 seconds after it was opened,
   whatever it sends (option `--connection-lifetime`), so that a sender of
   a byte now and then cannot hold it without end.
+- **RCV-14** An answer may be forced on purpose, to watch how a
+  transmitter repeats a frame and handles NAK and DUH: no answer, `NAK`
+  with the receiver's time, `DUH` with the address of the frame, or the
+  answer of the rules with a wrong checksum or a wrong length field of the
+  same size. It is forced for every frame or for the first N. Only a frame
+  the rules answer takes a forced answer: an answer, a frame with a wrong
+  checksum and a frame that does not decrypt still get none (RCV-02,
+  RCV-03, RCV-05). The receiver function itself is not changed, so
+  `check` expects the answers of the rules (decision 0012).
 
 ## 7. Transmitter
 
@@ -262,7 +271,9 @@ send a frame, report success, report failure.
   else is a wrong argument. Each answer is sent before its line is
   printed; when the output cannot be written, `listen` says so on standard
   error and ends. An error of one connection or datagram, or of accepting
-  a connection, does not end it.
+  a connection, does not end it. `--answer silence|nak|duh|wrong-checksum|wrong-length`
+  forces the answer of RCV-14, `--answer-count N` for the first N frames
+  only.
 - **CLI-04** `dc09 check HOST:PORT` runs the cases of section 10 over the
   protocol chosen, for an account the user names, with the keys the user
   names. Before the first frame it prints the receiver and the account.

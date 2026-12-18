@@ -376,6 +376,14 @@ spec = do
         code <- timeout 5000000 (takeMVar ended)
         said <- readIORef err
         (isAnswer answered, code, mentions ["output"] said) `shouldBe` (True, Just (ExitFailure 1), True)
+  describe "listener that answers on purpose"
+    $ around (withListenerFrom id ["--answer", "nak", "--answer-count", "1"])
+    $ it
+      "CLI-03 RCV-14 TX-03 send gets a NAK on purpose, builds the frame again with its time and is acknowledged"
+    $ \(port, heard) -> do
+      (code, _, _) <- dc09 keyring ["send", local port, "--account", "1234", "--key", "k128"]
+      said <- readIORef heard
+      (code, mentions ["NAK", "*ACK"] said) `shouldBe` (ExitSuccess, True)
   describe "check whose clock is wrong" $ around withListener $ do
     it "CHK-10 check learns the receiver's clock before the first encrypted case, so CHK-10 passes" $ \(port, _) -> do
       -- The clock of check stands at noon of 1 January 2026.

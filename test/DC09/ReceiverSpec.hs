@@ -7,6 +7,7 @@ import DC09.Cipher (Key, decrypt)
 import DC09.Frame
   ( Address (..)
   , Decoded (..)
+  , Envelope (..)
   , ExtendedBlock (..)
   , Frame (..)
   , Kind (..)
@@ -14,12 +15,22 @@ import DC09.Frame
   , decode
   , encode
   , hexText
+  , readEnvelope
   , sequenceNumber
   , wrap
   )
 import DC09.Generators (ValidFrame (..), hexNumber, noon, otherKey, sequenceOf, testKey, wire)
 import DC09.Hex (decodeHex, encodeHex, showHex)
-import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
+import DC09.Receiver
+  ( Forced (..)
+  , Mode (..)
+  , Reception (..)
+  , Settings (..)
+  , defaultSettings
+  , force
+  , forcing
+  , receive
+  )
 import DC09.Stream (splitFrames)
 import DC09.Timestamp (Timestamp, Window (..), toTimestamp)
 import Data.ByteString (ByteString)
@@ -171,6 +182,45 @@ spec = do
                        && answerFor withBlocks == answerFor frame' {extendedBlocks = []}
                        && maybe True ((/= Rsp) . kind . fst) (answerFor frame')
                    )
+  describe "forced answers" $ do
+    it
+      "RCV-14 forces no answer, a NAK with the receiver's time or a DUH with the frame's address, in place of the rules' answer"
+      $ fmap
+        ( \forced' ->
+            summary
+              <$> answer (force forced' later (receive plainSettings later random (bytes Nothing (event False))))
+        )
+        [Silence, ForcedNak, ForcedDuh]
+        `shouldBe` [ Nothing
+                   , Just ((Nak, False), (0, Just "0", "0", "0"), Just (toTimestamp later))
+                   , Just ((Duh, False), (7, Just "5", "AB", "1234"), Nothing)
+                   ]
+    it "RCV-14 sends the rules' answer with a wrong checksum or a wrong length field, of the same size" $ do
+      let ruled = receive plainSettings later random (bytes Nothing (event False))
+          sent forced' = maybe "" snd (answer (force forced' later ruled))
+          original = maybe "" snd (answer ruled)
+          envelopeOf = either (const Nothing) Just . readEnvelope
+      ( fmap (\e -> checksumReceived e /= checksumComputed e) (envelopeOf (sent WrongChecksum))
+        , fmap (\e -> lengthReceived e /= ByteString.length (counted e)) (envelopeOf (sent WrongLength))
+        , fmap ByteString.length [sent WrongChecksum, sent WrongLength]
+        )
+        `shouldBe` (Just True, Just True, [ByteString.length original, ByteString.length original])
+    it
+      "RCV-14 forces no answer to an answer, to a frame with a wrong checksum or to a frame that does not decrypt"
+      $ fmap
+        (\(settings, given) -> answer (force ForcedNak later (receive settings later random given)))
+        [ (plainSettings, bytes Nothing (event False) {token = Token Ack False})
+        , (plainSettings, "\n0000" <> ByteString.drop 5 (bytes Nothing (event False)))
+        , (keyed, bytes (Just otherKey) (event True))
+        ]
+        `shouldSatisfy` all isNothing
+    it
+      "RCV-14 forces every answer, or the first ones when a count is given and then answers by the rules"
+      $ ( fmap (forcing (Forcing ForcedNak Nothing)) [0, 5]
+        , fmap (forcing (Forcing ForcedNak (Just 2))) [0, 1, 2]
+        , forcing ByRules 0
+        )
+        `shouldBe` ([Just ForcedNak, Just ForcedNak], [Just ForcedNak, Just ForcedNak, Nothing], Nothing)
   describe "stream" $ do
     it "RCV-11 skips bytes before a line feed and cuts frames where their length fields end them" $ do
       let first = bytes Nothing (event False)

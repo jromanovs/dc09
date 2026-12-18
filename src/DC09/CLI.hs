@@ -80,7 +80,7 @@ import DC09.Network
   , sendBytes
   , serve
   )
-import DC09.Receiver (Reception (..), defaultSettings, receive)
+import DC09.Receiver (Forced, Reception (..), defaultSettings, force, forcedName, forcing, receive)
 import DC09.Receiver qualified as Receiver
 import DC09.Refusal (Refusal (..))
 import DC09.Refusal qualified as Field
@@ -119,9 +119,9 @@ import Data.Char (isSpace)
 import Data.Either (fromRight)
 import Data.Foldable (traverse_)
 import Data.Functor ((<&>))
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map qualified as Map
-import Data.Maybe (fromMaybe, maybeToList)
+import Data.Maybe (fromMaybe, isJust, maybeToList)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -258,6 +258,7 @@ data ListenOptions = ListenOptions
   , plainAccounts :: [HexNumber]
   , listenNames :: Maybe FilePath
   , listenLimits :: Limits
+  , answering :: Receiver.Mode
   }
 
 data CheckOptions = CheckOptions {checkTarget :: Target, checkKeys :: [Text], checkTimeout :: NominalDiffTime}
@@ -465,6 +466,31 @@ listenOptions =
       )
     <*> eventsOption
     <*> limitsOptions
+    <*> answeringOptions
+
+-- | How @listen@ answers: by the rules, or forced for every frame the rules
+-- answer or for the first N (RCV-14).
+answeringOptions :: Parser Receiver.Mode
+answeringOptions =
+  maybe (const Receiver.ByRules) Receiver.Forcing
+    <$> optional
+      ( option
+          (wordReader forcedWords)
+          ( long "answer"
+              <> metavar (Text.unpack (Text.intercalate "|" (fmap (Text.pack . fst) forcedWords)))
+              <> help "Answer every frame the rules answer this way instead, to watch a transmitter"
+          )
+      )
+    <*> optional
+      ( option
+          (numberReader 1 1000000)
+          ( long "answer-count"
+              <> metavar "N"
+              <> help "Force only the first N answers, then answer by the rules"
+          )
+      )
+  where
+    forcedWords = [(Text.unpack (forcedName forced'), forced') | forced' <- [minBound .. maxBound :: Forced]]
 
 serveOptions :: Parser ServeOptions
 serveOptions =
@@ -842,6 +868,7 @@ listenCommand environment format' options =
   withKeys environment (portKeyNames options) $ \portKeys' ->
     withKeys environment (fmap snd (accountKeyNames options)) $ \accountKeys' ->
       withNames environment (listenNames options) $ \names -> do
+        forcedSoFar <- newIORef (0 :: Int)
         let settings =
               defaultSettings
                 { Receiver.portKeys = portKeys'
@@ -852,7 +879,13 @@ listenCommand environment format' options =
             handler protocol' peer bytes = do
               clock <- now environment
               random <- randomBytes environment 16
-              let reception = receive settings clock random bytes
+              let ruled = receive settings clock random bytes
+              forced' <-
+                if isJust (answer ruled)
+                  then atomicModifyIORef' forcedSoFar $ \done ->
+                    maybe (done, Nothing) (\chosen -> (done + 1, Just chosen)) (forcing (answering options) done)
+                  else pure Nothing
+              let reception = maybe ruled (\chosen -> force chosen clock ruled) forced'
               -- The answer is sent before the line is printed, so that
               -- output that blocks or fails does not hold it back.
               pure

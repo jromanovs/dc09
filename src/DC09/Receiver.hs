@@ -6,7 +6,18 @@
 -- bytes and a frame to the answer (SPECIFICATION.md, section 6). @listen@
 -- sends the answer and @check@ expects it, so the rules are written once
 -- (decision 0007).
-module DC09.Receiver (Settings (..), defaultSettings, Reception (..), receive, keysFor) where
+module DC09.Receiver
+  ( Settings (..)
+  , defaultSettings
+  , Reception (..)
+  , receive
+  , keysFor
+  , Forced (..)
+  , Mode (..)
+  , forcedName
+  , forcing
+  , force
+  ) where
 
 import DC09.Cipher (Key)
 import DC09.Frame
@@ -25,6 +36,7 @@ import DC09.Frame
   , render
   , wrap
   )
+import DC09.Hex (showHex)
 import DC09.Refusal (Refusal (..))
 import DC09.Refusal qualified as Field
 import DC09.Timestamp (Window, defaultWindow, onTime, toTimestamp)
@@ -34,6 +46,7 @@ import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Time (UTCTime)
 import Prelude hiding (sequence)
 
@@ -53,6 +66,57 @@ defaultSettings = Settings [] Map.empty defaultWindow Set.empty
 
 -- | The frame as read, for printing, and the answer with its bytes.
 data Reception = Reception {outcome :: Either Refusal Decoded, answer :: Maybe (Frame, ByteString)}
+
+-- | An answer sent on purpose in place of the rules' answer, to watch how a
+-- transmitter repeats a frame and handles NAK and DUH (RCV-14).
+data Forced = Silence | ForcedNak | ForcedDuh | WrongChecksum | WrongLength
+  deriving (Eq, Show, Bounded, Enum)
+
+-- | The rules' answers, or a forced answer to every frame or to the first
+-- ones (RCV-14).
+data Mode = ByRules | Forcing Forced (Maybe Int)
+  deriving (Eq, Show)
+
+-- | The word of a forced answer in options, requests and JSON.
+forcedName :: Forced -> Text
+forcedName Silence = "silence"
+forcedName ForcedNak = "nak"
+forcedName ForcedDuh = "duh"
+forcedName WrongChecksum = "wrong-checksum"
+forcedName WrongLength = "wrong-length"
+
+-- | What the mode sends after this many forced answers.
+forcing :: Mode -> Int -> Maybe Forced
+forcing ByRules _ = Nothing
+forcing (Forcing forced' limit) done
+  | maybe True (done <) limit = Just forced'
+  | otherwise = Nothing
+
+-- | The reception with the forced answer in place of the rules' answer. A
+-- frame the rules do not answer, such as an answer, a frame with a wrong
+-- checksum or one that does not decrypt, still gets none (RCV-02, RCV-03,
+-- RCV-05).
+force :: Forced -> UTCTime -> Reception -> Reception
+force forced' clock reception = reception {answer = answer reception >>= forced}
+  where
+    forced (reply, bytes) = case forced' of
+      Silence -> Nothing
+      ForcedNak -> written (Frame (Token Nak False) nakAddress "" [] (Just (toTimestamp clock)))
+      ForcedDuh
+        | kind (token reply) == Duh -> Just (reply, bytes)
+        | otherwise -> written (Frame (Token Duh False) (framed reply) "" [] Nothing)
+      WrongChecksum -> Just (reply, spoilt 1 4 (toInteger . checksumReceived) bytes)
+      WrongLength -> Just (reply, spoilt 6 3 (toInteger . lengthReceived) bytes)
+    framed reply = either (const (address reply)) (address . frame) (outcome reception)
+    written frame' = either (const Nothing) (Just . (frame',)) (encode Nothing ByteString.empty frame')
+    -- The hexadecimal field of the width at the place, one more than it was,
+    -- so that the size of the answer stays the same.
+    spoilt place width value bytes = case readEnvelope bytes of
+      Right envelope' ->
+        ByteString.take place bytes
+          <> showHex width ((value envelope' + 1) `mod` (16 ^ width))
+          <> ByteString.drop (place + width) bytes
+      Left _ -> bytes
 
 -- | The keys that may decrypt a frame of the account.
 keysFor :: Settings -> HexNumber -> [Key]
