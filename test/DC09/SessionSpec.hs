@@ -95,6 +95,17 @@ spec = describe "tests of the service" $ do
           second = opened "b" (Own ours) (end noon (SessionId "a") first)
           late = record defaultRules noon (SessionId "a") ("late" :: Text) second
       fmap (resultsAfter 0) (sessionOf (SessionId "b") late) `shouldBe` Just []
+  it
+    "SRV-07 refuses a test from an address that started as many as allowed within an hour, and allows it an hour later"
+    $ do
+      let rules = defaultRules {startsPerHour = 2}
+          startAt clock name = start rules clock "198.51.100.1" (SessionId name) Nothing (Own ours)
+          endedAt clock name = either (const emptyTable) (end clock (SessionId name) . snd)
+          twice = endedAt noon "b" (startAt noon "b" (endedAt noon "a" (startAt noon "a" emptyTable)))
+      ( either Just (const Nothing) (startAt (later 60) "c" twice)
+        , either Just (const Nothing) (startAt (later 3601) "c" twice)
+        )
+        `shouldBe` (Just TooManyStarts, Nothing)
   it "SRV-07 refuses a test over the limit of tests in all and of tests from one address" $ do
     let rules = defaultRules {tests = 2, perAddress = 1}
         startWith ::

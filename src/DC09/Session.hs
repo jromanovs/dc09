@@ -69,12 +69,23 @@ data Rules = Rules
   -- ^ Tests at once in all.
   , perAddress :: Int
   -- ^ Tests at once from one address.
+  , startsPerHour :: Int
+  -- ^ Tests one address may start within an hour.
   }
   deriving (Eq, Show)
 
--- | 30 minutes, 24 hours, 200 results, 1,000 tests, 3 from one address.
+-- | 30 minutes, 24 hours, 200 results, 1,000 tests, 3 from one address at
+-- once, 10 started from one address within an hour.
 defaultRules :: Rules
-defaultRules = Rules {duration = 1800, quarantine = 86400, kept = 200, tests = 1000, perAddress = 3}
+defaultRules =
+  Rules
+    { duration = 1800
+    , quarantine = 86400
+    , kept = 200
+    , tests = 1000
+    , perAddress = 3
+    , startsPerHour = 10
+    }
 
 -- | The PE's own account, or one of these, chosen by the service.
 data Choice = Own HexNumber | Free [HexNumber]
@@ -86,6 +97,7 @@ data Refused
   | NoFreeAccount
   | TooManyTests
   | TooManyFromAddress
+  | TooManyStarts
   deriving (Eq, Show)
 
 -- | A test and the results of its frames, numbered from 1.
@@ -107,10 +119,12 @@ data Table a = Table
   , owners :: Map SessionId HexNumber
   , chosen :: Map HexNumber UTCTime
   -- ^ Accounts the service chose, and when their test ended.
+  , started :: Map Text [UTCTime]
+  -- ^ When each address started its tests within the last hour.
   }
 
 emptyTable :: Table a
-emptyTable = Table Map.empty Map.empty Map.empty
+emptyTable = Table Map.empty Map.empty Map.empty Map.empty
 
 -- | Accounts of four decimal digits, one from each two random bytes, so
 -- that a PE that takes only Contact ID accounts can use them (SRV-02).
@@ -137,6 +151,8 @@ start rules now address' name key' choice table0
   | Map.size (active table) >= tests rules = Left TooManyTests
   | Map.size (Map.filter ((== address') . address) (active table)) >= perAddress rules =
       Left TooManyFromAddress
+  | length (Map.findWithDefault [] address' (started table)) >= startsPerHour rules =
+      Left TooManyStarts
   | otherwise = case choice of
       Own account' -> case Map.lookup account' (active table) of
         Just holder -> Left (Busy (ends holder))
@@ -157,7 +173,11 @@ start rules now address' name key' choice table0
     opened account' t =
       let session = Session name account' key' address' (addUTCTime (duration rules) now) Seq.empty 0
        in ( session
-          , t {active = Map.insert account' session (active t), owners = Map.insert name account' (owners t)}
+          , t
+              { active = Map.insert account' session (active t)
+              , owners = Map.insert name account' (owners t)
+              , started = Map.insertWith (<>) address' [now] (started t)
+              }
           )
 
 -- | Ends the visitor's test now: its account, key and results are gone (SRV-03).
@@ -179,6 +199,7 @@ expire rules now table =
     { active = running
     , owners = Map.filter (`Map.member` running) (owners table)
     , chosen = Map.filter (\ended -> diffUTCTime now ended < quarantine rules) (chosen table)
+    , started = Map.filter (not . null) (fmap (filter (\at -> diffUTCTime now at < 3600)) (started table))
     }
   where
     running = Map.filter ((> now) . ends) (active table)

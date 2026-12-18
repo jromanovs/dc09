@@ -122,6 +122,7 @@ starting web request' = do
         Left (Busy until') -> json status409 (object ["problem" .= ("busy" :: Text), "until" .= until']) []
         Left NoFreeAccount -> json status409 (problem "noFreeAccount") []
         Left TooManyFromAddress -> json status429 (problem "tooManyFromAddress") []
+        Left TooManyStarts -> json status429 (problem "tooManyStarts") []
         Left TooManyTests -> json status503 (problem "tooManyTests") []
   where
     newKey bits

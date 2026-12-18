@@ -418,7 +418,9 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
   key from the random source of the program: 128, 192 or 256 bits. The key
   is shown on the visitor's page only.
 - **SRV-07** At most 1,000 tests run at once (`--tests`), and 3 from one
-  address (`--tests-per-address`).
+  address (`--tests-per-address`). One address starts at most 10 tests
+  within an hour (`--starts-per-address`), so that it cannot take the free
+  accounts into quarantine one after another.
 - **SRV-08** A test is bound to its browser by the cookie `__Host-dc09`, 128
   random bits, with `Secure`, `HttpOnly` and `SameSite=Strict`. A request
   that starts or ends a test must carry the page's own `Origin`; another is

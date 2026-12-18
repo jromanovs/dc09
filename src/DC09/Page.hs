@@ -127,6 +127,7 @@ pageJs =
     , "    noFreeAccount: function () { return \"No free account now. Try again later.\"; },"
     , "    tooManyTests: function () { return \"The service is full. Try again later.\"; },"
     , "    tooManyFromAddress: function () { return \"Your address already runs as many tests as allowed. End one first.\"; },"
+    , "    tooManyStarts: function () { return \"Your address has started as many tests as allowed within an hour. Try again later.\"; },"
     , "    badAccount: function () { return \"An account has 3 to 16 digits: 0 to 9 and A to F.\"; },"
     , "    badRequest: function () { return \"The service did not understand the request.\"; }"
     , "  };"

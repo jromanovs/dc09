@@ -45,6 +45,12 @@ spec = describe "the page of the service" $ do
     answers <- traverse (const (post app [] "{\"account\":null,\"keyBits\":0}")) [1 .. 4 :: Int]
     fmap (\(status, _, body) -> (statusCode status, problemOf body)) answers
       `shouldBe` [(200, Nothing), (200, Nothing), (200, Nothing), (429, Just "tooManyFromAddress")]
+  it "SRV-07 refuses a test from an address that started as many as allowed within an hour" $ do
+    app <- serviceWith defaultRules {startsPerHour = 1}
+    (_, headers, _) <- post app [] "{\"account\":null,\"keyBits\":0}"
+    _ <- request app "POST" (origin <> [("Cookie", cookiePair headers)]) "/test/end" ""
+    (status, _, body) <- post app [] "{\"account\":null,\"keyBits\":0}"
+    (statusCode status, problemOf body) `shouldBe` (429, Just "tooManyStarts")
   it
     "SRV-11 behind a proxy counts tests by the last address of X-Forwarded-For, and without the option by the connection"
     $ do

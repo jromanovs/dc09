@@ -535,6 +535,14 @@ rulesOptions =
           <> showDefault
           <> help "Tests at once from one address"
       )
+    <*> option
+      (numberReader 1 1000)
+      ( long "starts-per-address"
+          <> metavar "N"
+          <> value (Session.startsPerHour Session.defaultRules)
+          <> showDefault
+          <> help "Tests one address may start within an hour"
+      )
 
 -- | The limits of TCP connections, each with its default (RCV-11 to RCV-13).
 limitsOptions :: Parser Limits
