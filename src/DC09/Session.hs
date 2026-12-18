@@ -193,15 +193,17 @@ forAccount now account' table = case Map.lookup account' (active table) of
 sessionOf :: SessionId -> Table a -> Maybe (Session a)
 sessionOf name table = Map.lookup name (owners table) >>= (`Map.lookup` active table)
 
--- | Adds a result to the running test of the account, keeping the last
--- ones only (SRV-05); without a test nothing is kept (SRV-04).
-record :: Rules -> UTCTime -> HexNumber -> a -> Table a -> Table a
-record rules now account' result table = case forAccount now account' table of
-  Nothing -> table
-  Just session ->
-    let number = counted session + 1
-        added = session {results = keepLast (results session |> (number, result)), counted = number}
-     in table {active = Map.insert account' added (active table)}
+-- | Adds a result to the running test it was answered for, keeping the last
+-- ones only (SRV-05). A test that ended meanwhile, and a later test of the
+-- same account, get nothing (SRV-04).
+record :: Rules -> UTCTime -> SessionId -> a -> Table a -> Table a
+record rules now sessionId' result table = case sessionOf sessionId' table of
+  Just session
+    | ends session > now ->
+        let number = counted session + 1
+            added = session {results = keepLast (results session |> (number, result)), counted = number}
+         in table {active = Map.insert (account session) added (active table)}
+  _ -> table
   where
     keepLast items = Seq.drop (Seq.length items - kept rules) items
 
@@ -236,5 +238,5 @@ endIn (Store variable) now name = atomically (modifyTVar' variable (end now name
 lookupIn :: Store a -> (Table a -> b) -> IO b
 lookupIn (Store variable) look = look <$> readTVarIO variable
 
-recordIn :: Store a -> Rules -> UTCTime -> HexNumber -> a -> IO ()
-recordIn (Store variable) rules now account' result = atomically (modifyTVar' variable (record rules now account' result))
+recordIn :: Store a -> Rules -> UTCTime -> SessionId -> a -> IO ()
+recordIn (Store variable) rules now sessionId' result = atomically (modifyTVar' variable (record rules now sessionId' result))

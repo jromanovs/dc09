@@ -83,11 +83,18 @@ spec = describe "tests of the service" $ do
             snd
             (start rules noon "198.51.100.1" (SessionId "a") Nothing (Own ours) emptyTable)
         filled =
-          foldl' (flip (record rules noon ours)) one ["1", "2", "3", "4", "5" :: Text]
+          foldl' (flip (record rules noon (SessionId "a"))) one ["1", "2", "3", "4", "5" :: Text]
     ( fmap (resultsAfter 0) (sessionOf (SessionId "a") filled)
       , fmap (resultsAfter 4) (sessionOf (SessionId "a") filled)
       )
       `shouldBe` (Just [(3, "3"), (4, "4"), (5, "5")], Just [(5, "5")])
+  it
+    "SRV-05 keeps a result only in the test it was answered for, not in a later test of the same account"
+    $ do
+      let first = opened "a" (Own ours) emptyTable
+          second = opened "b" (Own ours) (end noon (SessionId "a") first)
+          late = record defaultRules noon (SessionId "a") ("late" :: Text) second
+      fmap (resultsAfter 0) (sessionOf (SessionId "b") late) `shouldBe` Just []
   it "SRV-07 refuses a test over the limit of tests in all and of tests from one address" $ do
     let rules = defaultRules {tests = 2, perAddress = 1}
         startWith ::

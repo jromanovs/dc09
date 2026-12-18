@@ -23,7 +23,7 @@ import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
 import DC09.Refusal (Refusal (..), describeRefusal)
 import DC09.Refusal qualified as Field
 import DC09.Report (heardRecord, recordValue)
-import DC09.Session (Rules, Store, forAccount, lookupIn, recordIn)
+import DC09.Session (Rules, Store, forAccount, lookupIn, recordIn, sessionId)
 import DC09.Session qualified as Session
 import DC09.Timestamp (timestampTime)
 import DC09.Transport (Protocol)
@@ -121,5 +121,5 @@ frameHandler store rules now random names protocol' peer bytes = case accountOf 
         let reception = respond (fmap fst (Session.key session)) account' clock pad bytes
         pure
           ( fmap snd (answer reception)
-          , recordIn store rules clock account' (resultValue clock protocol' peer names reception)
+          , recordIn store rules clock (sessionId session) (resultValue clock protocol' peer names reception)
           )
