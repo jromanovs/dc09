@@ -18,6 +18,7 @@ import DC09.Frame
   , encode
   , hexText
   , nakAddress
+  , padOf
   , sequenceNumber
   )
 import DC09.Generators
@@ -144,6 +145,15 @@ spec = do
           lowered = ByteString.map (\byte -> if byte >= 0x41 && byte <= 0x46 then byte + 32 else byte)
           (head', region) = ByteString.breakSubstring "[" counted
       decode (keys testKey) (wire (head' <> lowered region)) `shouldSatisfy` isRight
+    it
+      "ENC-02 gives the pad of an encrypted frame as it was decrypted, and none of a plain frame (C.1.1)"
+      $ do
+        let text = "#78919|NRP]" <> formatTimestamp (toTimestamp noon)
+            sealed = wire (sealedContent testKey (header "*SIA-DCS") (padded text))
+        ( fmap padOf (decode (keys testKey) sealed)
+          , fmap padOf (decode none (wire (header "SIA-DCS" <> "[#1|NRP]")))
+          )
+          `shouldBe` (Right (Just (Char8.replicate (16 - (ByteString.length text + 1) `mod` 16) 'p')), Right Nothing)
     it "FRM-09 refuses a plain data block that starts with |" $
       decode none (wire (header "SIA-DCS" <> "[|#1|NRP]")) `shouldSatisfy` refusedAs Field.DataBlock
     it "FRM-10 gives a wrong checksum with the one received and the one computed" $ do

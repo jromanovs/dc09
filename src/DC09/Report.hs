@@ -50,10 +50,11 @@ import DC09.Frame
   , Token (..)
   , accountText
   , hexText
+  , padOf
   , sequenceNumber
   , tokenName
   )
-import DC09.Hex (showHex)
+import DC09.Hex (encodeHex, showHex)
 import DC09.Receiver (Reception (..))
 import DC09.Refusal (Refusal (..), describeRefusal, fieldName)
 import DC09.Timestamp (formatTimestamp)
@@ -177,6 +178,7 @@ decodedRecord names (Right decoded) =
                , "length"
                    .= object ["received" .= lengthReceived envelope', "counted" .= ByteString.length (counted envelope')]
                , "keyBits" .= fmap ((* 8) . keyLength) (key decoded)
+               , "pad" .= padValue decoded
                , "event" .= eventValue names frame'
                ]
         )
@@ -200,7 +202,11 @@ decodedRecord names (Right decoded) =
             <> lengthText (ByteString.length (counted envelope'))
         )
       ]
-    keyLine = [("key", Text.pack (show key')) | Just key' <- [key decoded]]
+    keyLine =
+      [("key", Text.pack (show key')) | Just key' <- [key decoded]]
+        <> [ ("pad", windows pad <> " (hexadecimal " <> windows (encodeHex pad) <> ")")
+           | Just pad <- [padOf decoded]
+           ]
     eventLines = [("event", text) | text <- eventText names frame']
 
 frameLines :: Frame -> [(Text, Text)]
@@ -216,6 +222,10 @@ frameLines frame' =
        | ExtendedBlock letter' content' <- extendedBlocks frame'
        ]
     <> [("timestamp", windows (formatTimestamp stamp)) | Just stamp <- [timestamp frame']]
+
+-- | The pad of an encrypted frame as text and as hexadecimal digits.
+padValue :: Decoded -> Maybe Value
+padValue decoded = (\pad -> object ["text" .= windows pad, "hex" .= windows (encodeHex pad)]) <$> padOf decoded
 
 frameFields :: Frame -> [(Aeson.Key, Value)]
 frameFields frame' =
@@ -315,7 +325,12 @@ heardRecord protocol' peer names reception =
         , "received"
             .= either
               refusalValue
-              (\decoded -> object (frameFields (frame decoded) <> ["event" .= eventValue names (frame decoded)]))
+              ( \decoded ->
+                  object
+                    ( frameFields (frame decoded)
+                        <> ["pad" .= padValue decoded, "event" .= eventValue names (frame decoded)]
+                    )
+              )
               (outcome reception)
         , "answer" .= fmap (object . frameFields . fst) (answer reception)
         ]

@@ -111,7 +111,7 @@ spec = do
     it "CLI-01 decrypts the frame first when a key is named" $ do
       (code, out, _) <- dc09 keyring ["decode", "--key", "panel", Char8.unpack encryptedFrame]
       code `shouldBe` ExitSuccess
-      out `shouldSatisfy` mentions ["*SIA-DCS", "#1234|NRP"]
+      out `shouldSatisfy` mentions ["*SIA-DCS", "#1234|NRP", "pad"]
     it "PAY-03 decode shows the names of a user's file" $ do
       (_, out, _) <-
         dc09With

@@ -183,6 +183,7 @@ pageJs =
     , "      rows.push([\"Sequence\", received.sequence], [\"Receiver\", received.receiver || \"-\"], [\"Prefix\", received.prefix],"
     , "        [\"Account\", received.account], [\"Data\", received.data], [\"Extended data\", extended || \"-\"],"
     , "        [\"Timestamp\", received.timestamp || \"-\"], [\"Encrypted\", received.encrypted ? \"yes\" : \"no\"]);"
+    , "      if (received.pad) { rows.push([\"Pad\", received.pad.text + \" (hexadecimal \" + received.pad.hex + \")\"]); }"
     , "    }"
     , "    var list = document.createElement(\"dl\");"
     , "    rows.forEach(function (row) {"

@@ -22,6 +22,7 @@ module DC09.Frame
   , accountText
   , Envelope (..)
   , Decoded (..)
+  , padOf
   , decode
   , encode
   , render
@@ -160,6 +161,17 @@ decode keysFor bytes = do
   envelope' <- readEnvelope bytes
   (frame', key') <- readFrame keysFor envelope'
   pure (Decoded envelope' frame' key')
+
+-- | The pad of an encrypted frame as it was decrypted: the characters
+-- before the first @|@ or @]@ (ENC-02; section C.1.1 lists them among what a
+-- receiver simulator shows). A plain frame has none.
+padOf :: Decoded -> Maybe ByteString
+padOf decoded = do
+  key' <- key decoded
+  text <-
+    decodeHex (ByteString.drop 1 (ByteString.dropWhile (/= ascii '[') (counted (envelope decoded))))
+      >>= decrypt key'
+  pure (ByteString.takeWhile (`notElem` [ascii '|', ascii '[', ascii ']']) text)
 
 -- | Line feed, checksum, length field, counted characters up to the
 -- carriage return. The checksum is computed here and not compared: a wrong

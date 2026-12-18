@@ -249,7 +249,8 @@ send a frame, report success, report failure.
 - **CLI-01** `dc09 decode` reads one frame from an argument, a file or
   standard input, as raw bytes or as hexadecimal text, and shows every
   field, the checksum received and the one computed, and the data of the
-  event. With a key it decrypts the frame first. A line feed after the
+  event. With a key it decrypts the frame first and shows its pad as
+  text and as hexadecimal digits (section C.1.1). A line feed after the
   carriage return, as a text file ends, is dropped, from raw bytes and from
   hexadecimal text alike. A frame given as an
   argument, and data given to `send`, are text in Windows-1252; a
@@ -424,7 +425,8 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
   section 6 with the key of its test; plain events of the account are
   acknowledged too, as encryption is the visitor's choice. Each result
   reaches the page with a verdict in words and the frame as `listen`
-  reports it in JSON; a test keeps its last 200 results (`--results`).
+  reports it in JSON, the pad of an encrypted frame included (section
+  C.1.1); a test keeps its last 200 results (`--results`).
 - **SRV-06** When the visitor asks for encryption, the service makes the
   key from the random source of the program: 128, 192 or 256 bits. The key
   is shown on the visitor's page only.
