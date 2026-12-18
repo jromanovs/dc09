@@ -106,7 +106,7 @@ spec = do
       results <-
         traverse
           (\bytes -> dc09 [] ["decode", Char8.unpack bytes])
-          [wrap "\"DUH\"0001L0#1234[]", wrap "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026"]
+          [wrap "\"DUH\"0001L0#1234[]", wrap "\"NAK\"0000R0L0A0[]_12:00:00,01-01-2026"]
       fmap (\(code, _, _) -> code) results `shouldBe` [ExitSuccess, ExitSuccess]
     it "CLI-01 decrypts the frame first when a key is named" $ do
       (code, out, _) <- dc09 keyring ["decode", "--key", "panel", Char8.unpack encryptedFrame]
@@ -438,7 +438,7 @@ spec = do
       answered <- newIORef False
       let once _ = do
             before <- atomicModifyIORef' answered (True,)
-            pure (if before then Nothing else Just (wrap "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026"))
+            pure (if before then Nothing else Just (wrap "\"NAK\"0000R0L0A0[]_12:00:00,01-01-2026"))
       withScripted 0 once $ \port -> do
         (code, _, _) <- dc09 [] ["send", local port, "--account", "1234", "--attempts", "2"]
         code `shouldBe` ExitFailure 3

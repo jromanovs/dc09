@@ -37,8 +37,9 @@ either side, explains frames, and judges a receiver's answers.
   - receiver number: `R` and one to six hexadecimal digits, left out when
     not used; `R0` only in a negative acknowledgement;
   - prefix: `L` and one to six hexadecimal digits, `L0` when not used;
-  - account: `#` and three to sixteen hexadecimal digits; `#0` only in a
-    negative acknowledgement.
+  - account: `#` and three to sixteen hexadecimal digits; in a negative
+    acknowledgement the account field is `A0`, as 5.5.3.2 writes it, and
+    `#0` there is refused.
 
   A value outside these is refused with the name of the field.
 
@@ -135,7 +136,7 @@ answer, or no answer, with the decoded frame or the refusal for printing.
   frame for an account without a key when the port has no key, get no
   answer (5.6.2.4).
 - **RCV-04** An encrypted frame that is not on time gets `NAK` with
-  sequence `0000`, `R0`, `L0`, `#0`, an empty data block and the
+  sequence `0000`, `R0`, `L0`, `A0`, an empty data block and the
   receiver's time; a `NAK` is never encrypted (5.5.3.2, 5.6.2.1).
 - **RCV-05** A frame with an unknown token or an element the receiver
   does not support gets `DUH` with the frame's sequence, receiver number,

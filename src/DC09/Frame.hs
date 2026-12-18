@@ -19,6 +19,7 @@ module DC09.Frame
   , HexNumber
   , makeHexNumber
   , hexText
+  , accountText
   , Envelope (..)
   , Decoded (..)
   , decode
@@ -26,7 +27,6 @@ module DC09.Frame
   , render
   , readEnvelope
   , readFrame
-  , readAddress
   , readHeader
   , nakAddress
   , tokenName
@@ -107,13 +107,20 @@ makeHexNumber digits
 hexText :: HexNumber -> ByteString
 hexText (HexNumber digits) = digits
 
+-- | The account field as a frame writes it: @#@ and the digits, but @A0@ in
+-- a negative acknowledgement (FRM-04; section 5.5.3.2 writes @A0@ where an
+-- acknowledgement has @#@ and the account).
+accountText :: Kind -> HexNumber -> ByteString
+accountText Nak digits = "A" <> hexText digits
+accountText _ digits = "#" <> hexText digits
+
 -- | The fields an answer repeats (RCV-01).
 data Address = Address
   {sequence :: Sequence, receiverNumber :: Maybe HexNumber, prefix :: HexNumber, account :: HexNumber}
   deriving (Eq, Show)
 
 -- | The address of a negative acknowledgement: sequence 0000, @R0@, @L0@
--- and @#0@ (FRM-04, RCV-04).
+-- and the account 0, which 'accountText' writes as @A0@ (FRM-04, RCV-04).
 nakAddress :: Address
 nakAddress = Address supervisionSequence (Just (HexNumber "0")) (HexNumber "0") (HexNumber "0")
 
@@ -179,12 +186,9 @@ readFrame keysFor envelope'
       Left (Refusal Field.Length 5 "the length field disagrees with the content")
   | otherwise = parseWith Field.CarriageReturn countedStart (frameParser keysFor) (counted envelope')
 
--- | Sequence, receiver number, prefix and account, read without their
--- ranges, for an answer to a frame refused for another reason (RCV-08).
-readAddress :: Envelope -> Maybe Address
-readAddress = fmap snd . readHeader
-
--- | The token and the address, read as 'readAddress' reads the address.
+-- | The token, and the sequence, receiver number, prefix and account read
+-- without their ranges, for an answer to a frame refused for another reason
+-- (RCV-08).
 readHeader :: Envelope -> Maybe (Token, Address)
 readHeader envelope' =
   either
@@ -223,24 +227,25 @@ headerParser rules = do
           (validReceiver (kind token'))
       )
   prefix' <-
-    hexField
+    hexDigitsField
+      (prefixDigit (kind token'))
       rules
       Field.Prefix
       'L'
       "L and one to six hexadecimal digits expected"
       ((<= 6) . ByteString.length)
   account' <-
-    hexField
-      rules
-      Field.Account
-      '#'
-      "# and three to sixteen hexadecimal digits expected"
-      (validAccount (kind token'))
+    if kind token' == Nak
+      then hexField rules Field.Account 'A' "A0 expected, as section 5.5.3.2 writes it" (== "0")
+      else
+        hexField rules Field.Account '#' "# and three to sixteen hexadecimal digits expected" validAccount
   pure (token', Address sequence' receiver prefix' account')
   where
     validReceiver kind' digits = ByteString.length digits <= 6 && (digits /= "0" || kind' == Nak)
-    validAccount kind' digits =
-      (ByteString.length digits >= 3 && ByteString.length digits <= 16) || (digits == "0" && kind' == Nak)
+    validAccount digits = ByteString.length digits >= 3 && ByteString.length digits <= 16
+    -- The A of the account field ends the prefix of a negative acknowledgement.
+    prefixDigit Nak byte = isHexDigit byte && byte /= ascii 'A' && byte /= ascii 'a'
+    prefixDigit _ byte = isHexDigit byte
 
 tokenParser :: Parser Token
 tokenParser = do
@@ -267,9 +272,14 @@ sequenceParser rules kind' = do
 -- | A letter and hexadecimal digits; the range is checked under strict
 -- rules only.
 hexField :: Rules -> Field.Field -> Char -> Text -> (ByteString -> Bool) -> Parser HexNumber
-hexField rules part mark expected valid = do
+hexField = hexDigitsField isHexDigit
+
+-- | 'hexField' with the digits a field may hold.
+hexDigitsField ::
+  (Word8 -> Bool) -> Rules -> Field.Field -> Char -> Text -> (ByteString -> Bool) -> Parser HexNumber
+hexDigitsField digit rules part mark expected valid = do
   start <- getOffset
-  digits <- within part expected (char (ascii mark) *> takeWhile1P Nothing isHexDigit)
+  digits <- within part expected (char (ascii mark) *> takeWhile1P Nothing digit)
   unless (not (strict rules) || valid digits) $ refuse part start expected
   pure (HexNumber (Char8.map toUpper digits))
 
@@ -396,8 +406,7 @@ render key' random frame' = (header <>) . ("[" <>) <$> body
         <> maybe "" (("R" <>) . hexText) receiver
         <> "L"
         <> hexText prefix'
-        <> "#"
-        <> hexText account'
+        <> accountText (kind (token frame')) account'
     rest =
       dataBlock frame'
         <> "]"

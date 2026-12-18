@@ -40,13 +40,14 @@ import DC09.Frame
   , Kind (..)
   , Sequence
   , Token (..)
+  , accountText
   , decode
   , encode
   , hexText
   , makeHexNumber
   , makeSequence
-  , readAddress
   , readEnvelope
+  , readHeader
   , seal
   , sequenceNumber
   , supervisionSequence
@@ -424,16 +425,19 @@ supervisionFrame context =
 
 -- | Token, sequence, receiver number, prefix and account in one line.
 describeFrame :: Frame -> Text
-describeFrame frame' = decodeLatin1 (tokenName (token frame')) <> " " <> describeAddress (address frame')
+describeFrame frame' =
+  decodeLatin1 (tokenName (token frame'))
+    <> " "
+    <> describeAddress (kind (token frame')) (address frame')
 
-describeAddress :: Address -> Text
-describeAddress (Address sequence' receiver prefix' account') =
+describeAddress :: Kind -> Address -> Text
+describeAddress kind' (Address sequence' receiver prefix' account') =
   Text.justifyRight 4 '0' (Text.pack (show (sequenceNumber sequence')))
     <> maybe "" ((" R" <>) . decodeLatin1 . hexText) receiver
     <> " L"
     <> decodeLatin1 (hexText prefix')
-    <> " #"
-    <> decodeLatin1 (hexText account')
+    <> " "
+    <> decodeLatin1 (accountText kind' account')
 
 -- | Bytes of a frame in words, read with the keys given. The header of an
 -- encrypted frame is plain, so it is shown even when no key reads it.
@@ -443,10 +447,10 @@ describeBytes keys' bytes = case decode (const keys') bytes of
   Left refusal
     | field refusal `elem` [Field.Decryption, Field.Key]
     , Right envelope' <- readEnvelope bytes
-    , Just address' <- readAddress envelope' ->
+    , Just (token', address') <- readHeader envelope' ->
         decodeLatin1 (ByteString.takeWhile (/= 0x22) (ByteString.drop 1 (counted envelope')))
           <> " "
-          <> describeAddress address'
+          <> describeAddress (kind token') address'
           <> ", not decrypted"
     | otherwise ->
         Text.pack (show (ByteString.length bytes))

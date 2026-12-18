@@ -72,7 +72,7 @@ spec = do
       answerOf plainSettings {portKeys = [testKey]} (event True)
         `shouldSatisfy` maybe False (\(token', _, _) -> token' == (Ack, True))
     it
-      "RCV-04 answers an encrypted frame out of the window with NAK, 0000, R0, L0, #0, no data and the receiver's time"
+      "RCV-04 answers an encrypted frame out of the window with NAK, 0000, R0, L0, A0, no data and the receiver's time"
       $ answerOf keyed (event True) {timestamp = Just (toTimestamp (addUTCTime (-41) later))}
         `shouldBe` Just ((Nak, False), (0, Just "0", "0", "0"), Just (toTimestamp later))
     it "RCV-04 takes the window from the settings" $

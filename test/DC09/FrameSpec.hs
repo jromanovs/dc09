@@ -17,6 +17,7 @@ import DC09.Frame
   , decode
   , encode
   , hexText
+  , nakAddress
   , sequenceNumber
   )
 import DC09.Generators
@@ -78,7 +79,7 @@ spec = do
       decode none (wire "\"SIA-DCS\"002L0#1234[]") `shouldSatisfy` refusedAs Field.Sequence
     it
       "FRM-04 refuses a sequence other than 0000 in a supervision message and a negative acknowledgement"
-      $ fmap (decode none . wire) ["\"NULL\"0001L0#1234[]", "\"NAK\"0001R0L0#0[]_12:00:00,01-01-2026"]
+      $ fmap (decode none . wire) ["\"NULL\"0001L0#1234[]", "\"NAK\"0001R0L0A0[]_12:00:00,01-01-2026"]
         `shouldSatisfy` all (refusedAs Field.Sequence)
     it "FRM-04 refuses R0 outside a negative acknowledgement, and seven digits" $
       fmap (decode none . wire) ["\"ACK\"0001R0L0#1234[]", "\"ACK\"0001R1234567L0#1234[]"]
@@ -91,8 +92,15 @@ spec = do
         (decode none . wire)
         ["\"ACK\"0001L0#12[]", "\"ACK\"0001L0#" <> Char8.replicate 17 '1' <> "[]", "\"ACK\"0001L0#0[]"]
         `shouldSatisfy` all (refusedAs Field.Account)
-    it "FRM-04 reads the negative acknowledgement with 0000, R0, L0 and #0" $
-      decode none (wire "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026") `shouldSatisfy` isRight
+    it
+      "FRM-04 reads the negative acknowledgement with 0000, R0, L0 and A0, as section 5.5.3.2 writes it"
+      $ fmap (address . frame) (decode none (wire "\"NAK\"0000R0L0A0[]_12:00:00,01-01-2026"))
+        `shouldBe` Right nakAddress
+    it "FRM-04 refuses #0 in a negative acknowledgement: section 5.5.3.2 writes A0" $
+      decode none (wire "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026") `shouldSatisfy` refusedAs Field.Account
+    it "FRM-04 writes the account field of a negative acknowledgement as A0" $
+      encode Nothing "" (Frame (Token Nak False) nakAddress "" [] (Just (toTimestamp noon)))
+        `shouldSatisfy` either (const False) ("\"NAK\"0000R0L0A0[]_" `ByteString.isInfixOf`)
     it "FRM-06 keeps extended data blocks in order, unknown letters included" $
       fmap (extendedBlocks . frame) (decode none (wire (header "SIA-DCS" <> "[#1|NRP][Zlast][Afirst]")))
         `shouldBe` Right [ExtendedBlock 'Z' "last", ExtendedBlock 'A' "first"]

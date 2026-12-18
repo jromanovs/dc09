@@ -48,6 +48,7 @@ import DC09.Frame
   , ExtendedBlock (..)
   , Frame (..)
   , Token (..)
+  , accountText
   , hexText
   , sequenceNumber
   , tokenName
@@ -208,7 +209,7 @@ frameLines frame' =
   , ("sequence", sequenceText (address frame'))
   , ("receiver", maybe "-" (("R" <>) . windows . hexText) (receiverNumber (address frame')))
   , ("prefix", "L" <> windows (hexText (prefix (address frame'))))
-  , ("account", "#" <> windows (hexText (account (address frame'))))
+  , ("account", windows (accountText (kind (token frame')) (account (address frame'))))
   , ("data", windows (dataBlock frame'))
   ]
     <> [ ("extended", "[" <> Text.singleton letter' <> "] " <> windows content')

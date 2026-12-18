@@ -36,7 +36,7 @@ import DC09.Frame
   , readEnvelope
   , sequenceNumber
   )
-import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wrongChecksum)
+import DC09.Generators (hexNumber, noon, sequenceOf, testKey, wire, wrongChecksum)
 import DC09.Timestamp (toTimestamp)
 import DC09.Transport (Protocol (..))
 import Data.Bifunctor qualified as Bifunctor
@@ -186,6 +186,11 @@ spec = do
         ("with a wrong checksum received" `Text.isInfixOf`)
         (judge context (Just (ack 1)) (Just (wrongChecksum (fromRight "" (encode Nothing "" (ack 1))))))
         `shouldBe` Left True
+    it "CHK-11 accepts a NAK written as section 5.5.3.2 writes it, with A0, and refuses one with #0" $
+      fmap
+        (Bifunctor.first (const ()) . judge context (Just (nak (Just stamp) "")) . Just . wire)
+        ["\"NAK\"0000R0L0A0[]_12:00:00,01-01-2026", "\"NAK\"0000R0L0#0[]_12:00:00,01-01-2026"]
+        `shouldBe` [Right (), Left ()]
     it "CHK-11 an expected NAK without the receiver's time, or with data, is a difference" $
       fmap
         ( Bifunctor.first ("with the receiver's time and no data" `Text.isInfixOf`)
