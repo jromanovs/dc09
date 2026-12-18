@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# A tag is released only when it names the version of dc09.cabal and its
+# commit is on main.
+#
+# Usage: scripts/release-version TAG
+set -euo pipefail
+
+tag=$1
+version=$(awk '$1 == "version:" {print $2}' dc09.cabal)
+[ "$tag" = "v$version" ] || {
+  echo "release-version: tag $tag, but dc09.cabal says version $version" >&2
+  exit 1
+}
+git fetch --quiet origin main
+git merge-base --is-ancestor HEAD origin/main || {
+  echo "release-version: the commit of $tag is not on main" >&2
+  exit 1
+}
+echo "release-version: $tag is version $version on main"

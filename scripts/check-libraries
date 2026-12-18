@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# The executable links only to the system libraries of nfr.md, Portability:
+#   macOS    libraries under /usr/lib and /System/Library;
+#   Linux    libraries of the packages libc6, libgmp10 and libffi8;
+#   Windows  DLLs of %SystemRoot%\System32.
+# Prints each library with its verdict and exits with 1 when one is outside.
+#
+# Usage: scripts/check-libraries EXECUTABLE
+set -euo pipefail
+
+executable=$1
+outside=0
+
+verdict() {
+  if [ "$2" = yes ]; then
+    echo "system   $1"
+  else
+    echo "OUTSIDE  $1"
+    outside=1
+  fi
+}
+
+case "$(uname -s)" in
+Darwin)
+  while read -r library; do
+    case "$library" in
+    /usr/lib/* | /System/Library/*) verdict "$library" yes ;;
+    *) verdict "$library" no ;;
+    esac
+  done < <(otool -L "$executable" | tail -n +2 | awk '{print $1}')
+  ;;
+Linux)
+  while read -r name path; do
+    if [ -z "$path" ]; then
+      # The vDSO of the kernel has no file.
+      verdict "$name (kernel)" yes
+      continue
+    fi
+    real=$(realpath "$path")
+    owner=$(dpkg -S "$real" 2>/dev/null || dpkg -S "${real#/usr}" 2>/dev/null || true)
+    case "${owner%%:*}" in
+    libc6 | libgmp10 | libffi8) verdict "$name ${owner%%:*}" yes ;;
+    *) verdict "$name ${owner:-no package}" no ;;
+    esac
+  done < <(ldd "$executable" | awk '
+    /=>/ { print $1, $3; next }
+    /^\t\// { print $1, $1; next }
+    { print $1, "" }')
+  ;;
+MINGW* | MSYS* | CYGWIN*)
+  # objdump of the toolchain GHC brings, or of another one on the machine.
+  ghcbin=$(dirname "$(command -v ghc)")
+  dumper=""
+  for candidate in objdump llvm-objdump \
+    "$ghcbin"/../mingw/bin/llvm-objdump.exe "$ghcbin"/../mingw/bin/objdump.exe \
+    "$(ghc --print-libdir)"/../mingw/bin/llvm-objdump.exe \
+    "$(ghc --print-libdir)"/../../mingw/bin/llvm-objdump.exe \
+    /c/msys64/usr/bin/objdump.exe /c/Strawberry/c/bin/objdump.exe; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      dumper=$candidate
+      break
+    fi
+  done
+  [ -n "$dumper" ] || {
+    echo "check-libraries: no objdump found" >&2
+    exit 2
+  }
+  system32=$(cygpath -u "$SYSTEMROOT")/System32
+  while read -r dll; do
+    if [ -f "$system32/$dll" ]; then
+      verdict "$dll" yes
+    else
+      verdict "$dll" no
+    fi
+  done < <("$dumper" -p "$executable" | awk '/DLL Name:/ {print $3}' | tr -d '\r')
+  ;;
+*)
+  echo "check-libraries: unknown system $(uname -s)" >&2
+  exit 2
+  ;;
+esac
+
+exit "$outside"

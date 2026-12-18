@@ -59,9 +59,11 @@ characteristics of ISO/IEC 25010:2011.
 - The program builds and its tests pass on Linux x86_64, macOS arm64 and
   Windows x86_64. Check: the CI matrix (decision 0008).
 - The program is one executable file that needs no runtime: no Java, no
-  Python, no shared Haskell libraries. It links only to the system
-  libraries listed in the repository. Check: the release job compares the
-  output of `ldd`, `otool -L` or `dumpbin /dependents` with that list.
+  Python, no shared Haskell libraries. It links only to system libraries:
+  on macOS those under `/usr/lib` and `/System/Library`; on Linux those of
+  the packages `libc6`, `libgmp10` and `libffi8`, with glibc 2.35 or later;
+  on Windows the DLLs of `System32`. Check: `scripts/check-libraries` in
+  the release job, with `otool -L`, `ldd` and `dpkg -S`, or `objdump -p`.
 
 ## Maintainability
 
