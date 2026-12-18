@@ -21,12 +21,16 @@ module DC09.Session
   , sessionOf
   , record
   , resultsAfter
+  , setAnswer
+  , claim
   , Store
   , newStore
   , startIn
   , endIn
   , lookupIn
   , recordIn
+  , answerIn
+  , claimIn
   ) where
 
 import Control.Concurrent.STM
@@ -40,6 +44,7 @@ import Control.Concurrent.STM
   )
 import DC09.Cipher (Key)
 import DC09.Frame (HexNumber, makeHexNumber)
+import DC09.Receiver (Forced, Mode (..), forcing)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
@@ -111,6 +116,10 @@ data Session a = Session
   , ends :: UTCTime
   , results :: Seq (Int, a)
   , counted :: Int
+  , answering :: Mode
+  -- ^ How the test answers, set by its visitor (SRV-12).
+  , forcedSoFar :: Int
+  -- ^ Answers forced since the mode was set (RCV-14).
   }
   deriving (Eq, Show)
 
@@ -171,7 +180,7 @@ start rules now address' name key' choice table0
           (\ended -> diffUTCTime now ended >= quarantine rules)
           (Map.lookup account' (chosen table))
     opened account' t =
-      let session = Session name account' key' address' (addUTCTime (duration rules) now) Seq.empty 0
+      let session = Session name account' key' address' (addUTCTime (duration rules) now) Seq.empty 0 ByRules 0
        in ( session
           , t
               { active = Map.insert account' session (active t)
@@ -228,6 +237,30 @@ record rules now sessionId' result table = case sessionOf sessionId' table of
   where
     keepLast items = Seq.drop (Seq.length items - kept rules) items
 
+-- | Sets how the visitor's test answers and starts counting its forced
+-- answers again (SRV-12); 'Nothing' without a test.
+setAnswer :: SessionId -> Mode -> Table a -> Maybe (Table a)
+setAnswer name mode table =
+  ( \session ->
+      table
+        { active = Map.insert (account session) session {answering = mode, forcedSoFar = 0} (active table)
+        }
+  )
+    <$> sessionOf name table
+
+-- | The forced answer for the next frame of the test the rules answer, and
+-- the table with it counted (RCV-14).
+claim :: SessionId -> Table a -> (Maybe Forced, Table a)
+claim name table = case sessionOf name table of
+  Just session
+    | Just chosen <- forcing (answering session) (forcedSoFar session) ->
+        ( Just chosen
+        , table
+            { active = Map.insert (account session) session {forcedSoFar = forcedSoFar session + 1} (active table)
+            }
+        )
+  _ -> (Nothing, table)
+
 -- | The results numbered after the one given.
 resultsAfter :: Int -> Session a -> [(Int, a)]
 resultsAfter number = filter ((> number) . fst) . toList . results
@@ -258,6 +291,19 @@ endIn (Store variable) now name = atomically (modifyTVar' variable (end now name
 
 lookupIn :: Store a -> (Table a -> b) -> IO b
 lookupIn (Store variable) look = look <$> readTVarIO variable
+
+answerIn :: Store a -> SessionId -> Mode -> IO Bool
+answerIn (Store variable) name mode = atomically $ do
+  table <- readTVar variable
+  case setAnswer name mode table of
+    Nothing -> pure False
+    Just table' -> writeTVar variable table' >> pure True
+
+claimIn :: Store a -> SessionId -> IO (Maybe Forced)
+claimIn (Store variable) name = atomically $ do
+  (chosen, table') <- claim name <$> readTVar variable
+  writeTVar variable table'
+  pure chosen
 
 recordIn :: Store a -> Rules -> UTCTime -> SessionId -> a -> IO ()
 recordIn (Store variable) rules now sessionId' result = atomically (modifyTVar' variable (record rules now sessionId' result))

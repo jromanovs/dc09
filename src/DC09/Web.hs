@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
@@ -17,6 +18,7 @@ import DC09.Frame (HexNumber, hexText, makeHexNumber)
 import DC09.Hex (encodeHex)
 import DC09.Network (hostOf)
 import DC09.Page (pageCss, pageHtml, pageJs)
+import DC09.Receiver (Forced, Mode (..), forcedName, forcing)
 import DC09.Session
   ( Choice (..)
   , Refused (..)
@@ -24,6 +26,7 @@ import DC09.Session
   , Session
   , SessionId (..)
   , Store
+  , answerIn
   , candidates
   , endIn
   , lookupIn
@@ -41,7 +44,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isHexDigit)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -95,8 +98,9 @@ route web request' = case (requestMethod request', pathInfo request') of
       clock <- now web
       traverse_' (endIn (store web) clock) (cookieOf request')
       pure (json status200 (state web clock 0 Nothing) [("Set-Cookie", clearCookie)])
+  ("POST", ["test", "answer"]) -> sameOrigin request' (answering web request')
   (_, path)
-    | path `elem` [[], ["app.css"], ["app.js"], ["test"], ["test", "end"]] ->
+    | path `elem` [[], ["app.css"], ["app.js"], ["test"], ["test", "end"], ["test", "answer"]] ->
         pure (json status405 (problem "badRequest") [])
   _ -> pure (json status404 (problem "notFound") [])
   where
@@ -130,6 +134,34 @@ starting web request' = do
       | otherwise = do
           bytes <- random web (bits `div` 8)
           pure ((,decodeLatin1 (encodeHex bytes)) <$> makeKey bytes)
+
+-- | Sets how the browser's test answers (SRV-12): a forced answer and how
+-- many frames it is for, or the rules' answers when the answer is null.
+answering :: Web -> Request -> IO Response
+answering web request' = do
+  body <- limitedBody 256 request'
+  clock <- now web
+  case (body >>= parseAnswer, cookieOf request') of
+    (Nothing, _) -> pure (json status400 (problem "badRequest") [])
+    (Just mode, Just name) -> do
+      set <- answerIn (store web) name mode
+      found <- if set then lookupIn (store web) (sessionOf name) else pure Nothing
+      pure (json status200 (state web clock 0 found) [])
+    (Just _, Nothing) -> pure (json status200 (state web clock 0 Nothing) [])
+
+-- | The answer asked for, by its word, and the number of frames, null for
+-- all; a null answer is the rules' answers.
+parseAnswer :: Lazy.ByteString -> Maybe Mode
+parseAnswer body = do
+  value <- Aeson.decode body
+  (word, count) <-
+    parseMaybe (withObject "answer" (\o -> (,) <$> o .:? "answer" <*> o .:? "count")) value
+  case word of
+    Nothing -> pure ByRules
+    Just given -> do
+      chosen <- lookup given [(forcedName forced', forced') | forced' <- [minBound .. maxBound :: Forced]]
+      guard (all (\n -> n >= 1 && n <= 1000) count)
+      pure (Forcing chosen count)
 
 -- | The address a visitor's tests are counted by (SRV-07). Behind a
 -- proxy every connection comes from the proxy, which writes the address it
@@ -182,8 +214,19 @@ state web clock after found =
         , "key" .= fmap snd (Session.key session)
         , "keyBits" .= fmap ((* 8) . keyLength . fst) (Session.key session)
         , "port" .= receiverPort web
+        , "answer" .= answerWord (Session.answering session)
+        , "answerCount" .= answerCount (Session.answering session)
+        , "forcedLeft" .= forcedLeft session
         , "results" .= [withNumber number result | (number, result) <- resultsAfter after session]
         ]
+    answerWord = \case
+      ByRules -> Nothing
+      Forcing chosen _ -> Just (forcedName chosen)
+    answerCount = \case
+      Forcing _ count -> count
+      ByRules -> Nothing
+    -- Whether the next frame the rules answer still takes the forced answer.
+    forcedLeft session = isJust (forcing (Session.answering session) (Session.forcedSoFar session))
     withNumber number result = case result of
       Aeson.Object fields -> Aeson.Object (KeyMap.insert "number" (Aeson.toJSON number) fields)
       other -> other

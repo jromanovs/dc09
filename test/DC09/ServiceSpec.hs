@@ -3,15 +3,17 @@
 module DC09.ServiceSpec (spec) where
 
 import DC09.Cipher (Key)
-import DC09.Frame (Address (..), Frame (..), Kind (..), Token (..), encode)
+import DC09.Frame (Address (..), Decoded (..), Frame (..), Kind (..), Token (..), decode, encode)
 import DC09.Generators (hexNumber, noon, otherKey, sequenceOf, testKey, wire)
-import DC09.Receiver (Reception (..))
-import DC09.Service (accountOf, respond, resultValue, verdict)
+import DC09.Receiver (Forced (..), Mode (..), Reception (..), force)
+import DC09.Service (accountOf, frameHandler, respond, resultValue, verdict)
+import DC09.Session (Choice (..), SessionId (..), answerIn, defaultRules, newStore, startIn)
 import DC09.Timestamp (toTimestamp)
 import DC09.Transport (Protocol (..))
 import Data.Aeson (Value (..))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
 import Data.Time (addUTCTime)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
@@ -40,11 +42,41 @@ spec = describe "frames of the service" $ do
   it "SRV-05 says that a plain event was accepted unencrypted" $
     verdict noon (respond (Just testKey) account' noon pad plain) `shouldBe` "Accepted. Not encrypted."
   it "SRV-10 gives the time of a result in UTC, for the page to show by the visitor's clock" $
-    case resultValue noon Tcp "198.51.100.24:51022" Nothing (respond Nothing account' noon pad plain) of
+    case resultValue noon Tcp "198.51.100.24:51022" Nothing Nothing (respond Nothing account' noon pad plain) of
       Object fields -> KeyMap.lookup "time" fields `shouldBe` Just (String "2026-09-25T14:12:04Z")
       _ -> expectationFailure "the result is not an object"
+  it "SRV-12 marks a forced answer in its result, not accepted, and says what the PE should do" $
+    case resultValue noon Tcp "198.51.100.24:51022" Nothing (Just ForcedNak) forced of
+      Object fields ->
+        fmap (`KeyMap.lookup` fields) ["forced", "accepted", "verdict"]
+          `shouldBe` [ Just (String "nak")
+                     , Just (Bool False)
+                     , Just
+                         ( String
+                             "Answered on purpose: NAK. The PE should send the message again with the time of this receiver."
+                         )
+                     ]
+      _ -> expectationFailure "the result is not an object"
+  it "SRV-12 sends the forced answer of a test for the count set, then the rules' answer" $ do
+    store <- newStore
+    _ <- startIn store defaultRules noon "198.51.100.1" (SessionId "a") Nothing (Own account')
+    _ <- answerIn store (SessionId "a") (Forcing ForcedNak (Just 1))
+    let handle =
+          frameHandler
+            store
+            defaultRules
+            (pure noon)
+            (\size -> pure (ByteString.replicate size 7))
+            Nothing
+            Tcp
+            "peer"
+    (first, _) <- handle plain
+    (second, _) <- handle plain
+    fmap (fmap kindOf) [first, second] `shouldBe` [Just (Just Nak), Just (Just Ack)]
   where
     account' = hexNumber "1234"
+    forced = force ForcedNak noon (respond Nothing account' noon pad plain)
+    kindOf bytes = either (const Nothing) (Just . kind . token . frame) (decode (const []) bytes)
     pad = "0123456789abcdef"
     answerKind = fmap (\(reply, _) -> (kind (token reply), encrypted (token reply))) . answer
 

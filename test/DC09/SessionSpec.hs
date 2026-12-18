@@ -5,6 +5,7 @@ module DC09.SessionSpec (spec) where
 
 import DC09.Frame (HexNumber, hexText)
 import DC09.Generators (hexNumber, noon)
+import DC09.Receiver (Forced (..), Mode (..))
 import DC09.Session
   ( Choice (..)
   , Refused (..)
@@ -13,6 +14,7 @@ import DC09.Session
   , SessionId (..)
   , Table
   , candidates
+  , claim
   , defaultRules
   , emptyTable
   , end
@@ -20,10 +22,12 @@ import DC09.Session
   , record
   , resultsAfter
   , sessionOf
+  , setAnswer
   , start
   )
 import Data.ByteString qualified as ByteString
-import Data.Maybe (isJust, isNothing)
+import Data.List (unfoldr)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -106,6 +110,14 @@ spec = describe "tests of the service" $ do
         , either Just (const Nothing) (startAt (later 3601) "c" twice)
         )
         `shouldBe` (Just TooManyStarts, Nothing)
+  it
+    "SRV-12 forces the answers of one test for the count set, then answers by the rules, and leaves other tests alone"
+    $ do
+      let two = opened "b" (Own (hexNumber "5120")) (opened "a" (Own ours) emptyTable)
+          set = fromMaybe two (setAnswer (SessionId "a") (Forcing ForcedNak (Just 2)) two)
+          firstThree name = take 3 . unfoldr (Just . claim (SessionId name))
+      (firstThree "a" set, firstThree "b" set, isNothing (setAnswer (SessionId "z") ByRules set))
+        `shouldBe` ([Just ForcedNak, Just ForcedNak, Nothing], [Nothing, Nothing, Nothing], True)
   it "SRV-07 refuses a test over the limit of tests in all and of tests from one address" $ do
     let rules = defaultRules {tests = 2, perAddress = 1}
         startWith ::

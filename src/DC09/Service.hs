@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | What the service does with a frame (SPECIFICATION.md, section 12): it
@@ -19,11 +20,19 @@ import DC09.Frame
   , readEnvelope
   , readHeader
   )
-import DC09.Receiver (Reception (..), Settings (..), defaultSettings, receive)
+import DC09.Receiver
+  ( Forced (..)
+  , Reception (..)
+  , Settings (..)
+  , defaultSettings
+  , force
+  , forcedName
+  , receive
+  )
 import DC09.Refusal (Refusal (..), describeRefusal)
 import DC09.Refusal qualified as Field
 import DC09.Report (heardRecord, recordValue)
-import DC09.Session (Rules, Store, forAccount, lookupIn, recordIn, sessionId)
+import DC09.Session (Rules, Store, claimIn, forAccount, lookupIn, recordIn, sessionId)
 import DC09.Session qualified as Session
 import DC09.Timestamp (timestampTime)
 import DC09.Transport (Protocol)
@@ -84,16 +93,28 @@ verdict clock reception = case (outcome reception, fmap fst (answer reception)) 
           Text.pack (show (seconds `div` 60)) <> " min " <> Text.pack (show (seconds `mod` 60)) <> " s"
 
 -- | A result as the page receives it: the time in UTC, which the page shows
--- by the visitor's clock (SRV-10), the verdict and the frame as @listen@
--- reports it.
-resultValue :: UTCTime -> Protocol -> Text -> Maybe Names -> Reception -> Value
-resultValue clock protocol' peer names reception =
+-- by the visitor's clock (SRV-10), the verdict, the answer forced on
+-- purpose if any (SRV-12) and the frame as @listen@ reports it.
+resultValue :: UTCTime -> Protocol -> Text -> Maybe Names -> Maybe Forced -> Reception -> Value
+resultValue clock protocol' peer names forced reception =
   object
     [ "time" .= clock
-    , "accepted" .= maybe False ((== Ack) . kind . token . fst) (answer reception)
-    , "verdict" .= verdict clock reception
+    , "accepted" .= (null forced && maybe False ((== Ack) . kind . token . fst) (answer reception))
+    , "verdict" .= maybe (verdict clock reception) forcedVerdict forced
+    , "forced" .= fmap forcedName forced
     , "frame" .= recordValue (heardRecord protocol' peer names reception)
     ]
+
+-- | What a forced answer asks of the PE, in words for the page.
+forcedVerdict :: Forced -> Text
+forcedVerdict = \case
+  Silence -> "Answered on purpose: no answer. The PE should send the message again."
+  ForcedNak -> "Answered on purpose: NAK. The PE should send the message again with the time of this receiver."
+  ForcedDuh -> "Answered on purpose: DUH. The PE should report the message as refused."
+  WrongChecksum ->
+    "Answered on purpose with a wrong checksum. The PE should ignore the answer and send the message again."
+  WrongLength ->
+    "Answered on purpose with a wrong length field. The PE should ignore the answer and send the message again."
 
 -- | The handler of 'DC09.Network.serve' for the service: no answer and
 -- nothing kept for an account without a test (SRV-04); otherwise the
@@ -118,8 +139,16 @@ frameHandler store rules now random names protocol' peer bytes = case accountOf 
       Nothing -> pure (Nothing, pure ())
       Just session -> do
         pad <- random 16
-        let reception = respond (fmap fst (Session.key session)) account' clock pad bytes
+        let ruled = respond (fmap fst (Session.key session)) account' clock pad bytes
+        -- Only a frame the rules answer takes a forced answer (RCV-14).
+        forced <- if null (answer ruled) then pure Nothing else claimIn store (sessionId session)
+        let reception = maybe ruled (\chosen -> force chosen clock ruled) forced
         pure
           ( fmap snd (answer reception)
-          , recordIn store rules clock (sessionId session) (resultValue clock protocol' peer names reception)
+          , recordIn
+              store
+              rules
+              clock
+              (sessionId session)
+              (resultValue clock protocol' peer names forced reception)
           )

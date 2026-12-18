@@ -446,3 +446,8 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
   SRV-07 by the last address of `X-Forwarded-For`, which the proxy in front
   of the page writes; without it, by the address of the connection. The
   option is for a page whose port the proxy alone reaches.
+- **SRV-12** The visitor sets on the page how the test answers (RCV-14),
+  for every frame or the next N; the request must carry the cookie of the
+  test and the page's own `Origin` (SRV-08), and the forced answer acts on
+  this test only. Each result of a forced answer is marked as forced and
+  not accepted, and says what the PE should do.

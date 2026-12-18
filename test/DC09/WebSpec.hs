@@ -125,6 +125,16 @@ spec = describe "the page of the service" $ do
     _ <- post app [] ownAccount
     (status, _, body) <- post app [] ownAccount
     (statusCode status, problemOf body) `shouldBe` (409, Just "busy")
+  it "SRV-12 sets how the visitor's test answers, only with the page's own Origin and a known answer" $ do
+    app <- service
+    (_, headers, _) <- post app [] ownAccount
+    let visitor = [("Cookie", cookiePair headers)]
+        setTo = request app "POST" (origin <> visitor) "/test/answer"
+    (refused, _, _) <- request app "POST" visitor "/test/answer" "{\"answer\":\"nak\",\"count\":2}"
+    (unknown, _, _) <- setTo "{\"answer\":\"shout\",\"count\":null}"
+    (status, _, after) <- setTo "{\"answer\":\"nak\",\"count\":2}"
+    (fmap statusCode [refused, unknown, status], answerOf' after)
+      `shouldBe` ([403, 400, 200], Just ("nak", Just (Number 2)))
   it "SRV-03 ends the test when its visitor asks, and the account is free again" $ do
     app <- service
     (_, headers, _) <- post app [] ownAccount
@@ -222,6 +232,13 @@ accountOf' :: Lazy.ByteString -> Maybe Text.Text
 accountOf' body = case field "test" body of
   Just (Object test) -> case KeyMap.lookup "account" test of
     Just (String account) -> Just account
+    _ -> Nothing
+  _ -> Nothing
+
+answerOf' :: Lazy.ByteString -> Maybe (Text.Text, Maybe Value)
+answerOf' body = case field "test" body of
+  Just (Object test) -> case KeyMap.lookup "answer" test of
+    Just (String answer') -> Just (answer', KeyMap.lookup "answerCount" test)
     _ -> Nothing
   _ -> Nothing
 
