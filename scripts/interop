@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Frames exchanged with an independent DC-09 implementation in both
+# directions (nfr.md, Reliability; decision 0011): dc09 send to its
+# receiver, and its transmitter to dc09 listen, plain and encrypted, over
+# TCP and UDP. A frame encrypted with another key is acknowledged neither
+# way.
+#
+# Usage: scripts/interop DC09 PARTNER
+#   DC09     the dc09 executable
+#   PARTNER  the executable of artis101/sia-dc09-dev-receiver
+set -euo pipefail
+
+dc09=$1
+partner=$2
+key=000102030405060708090A0B0C0D0E0F
+other=0F0E0D0C0B0A09080706050403020100
+work=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+
+fail() {
+  echo "interop: $*" >&2
+  for log in "$work"/*.log; do
+    echo "--- $log" >&2
+    cat "$log" >&2
+  done
+  exit 1
+}
+
+alive() {
+  kill -0 "$1" 2>/dev/null || fail "$2 ended at its start"
+}
+
+# dc09 send to the receiver of the partner, which answers by the rules.
+"$partner" --port 15301 --bind 127.0.0.1 --reply AUTO --account-key "1234=$key" \
+  --format json >"$work/partner.log" 2>&1 &
+partner_pid=$!
+sleep 2
+alive "$partner_pid" "the receiver of the partner"
+for protocol in tcp udp; do
+  "$dc09" send 127.0.0.1:15301 --protocol "$protocol" --account 1234 --receiver 1 \
+    --attempts 1 --timeout 5 >>"$work/send.log" 2>&1 ||
+    fail "the partner did not acknowledge a plain event of dc09 over $protocol"
+  DC09_KEY_INTEROP=$key "$dc09" send 127.0.0.1:15301 --protocol "$protocol" --account 1234 \
+    --receiver 1 --key interop --attempts 1 --timeout 5 >>"$work/send.log" 2>&1 ||
+    fail "the partner did not acknowledge an encrypted event of dc09 over $protocol"
+  if DC09_KEY_WRONG=$other "$dc09" send 127.0.0.1:15301 --protocol "$protocol" --account 1234 \
+    --receiver 1 --key wrong --attempts 1 --timeout 5 >>"$work/send.log" 2>&1; then
+    fail "the partner acknowledged an event encrypted with another key over $protocol"
+  fi
+done
+[ "$(grep -c '1234' "$work/partner.log")" -ge 4 ] ||
+  fail "the partner did not read the four events of dc09"
+
+# The transmitter of the partner to dc09 listen.
+DC09_KEY_INTEROP=$key "$dc09" listen 15302 --account-key 1234=interop --allow-plain 1234 \
+  --format json >"$work/listen.log" 2>&1 &
+listen_pid=$!
+sleep 2
+alive "$listen_pid" "dc09 listen"
+for udp in "" "--udp"; do
+  # shellcheck disable=SC2086 # an empty $udp is no argument
+  "$partner" send 127.0.0.1:15302 $udp -a 1234 -e Nri1/BA1001 --timeout 5 \
+    >>"$work/partner-send.log" 2>&1 ||
+    fail "dc09 did not acknowledge a plain event of the partner ${udp:-over TCP}"
+  # shellcheck disable=SC2086
+  "$partner" send 127.0.0.1:15302 $udp -a 1234 -e Nri1/BA1001 --key "$key" --timeout 5 \
+    >>"$work/partner-send.log" 2>&1 ||
+    fail "dc09 did not acknowledge an encrypted event of the partner ${udp:-over TCP}"
+  # shellcheck disable=SC2086
+  if "$partner" send 127.0.0.1:15302 $udp -a 1234 -e Nri1/BA1001 --key "$other" --timeout 5 \
+    >>"$work/partner-send.log" 2>&1; then
+    fail "dc09 acknowledged an event of the partner encrypted with another key ${udp:-over TCP}"
+  fi
+done
+[ "$(grep -c 'BA1001' "$work/listen.log")" -ge 4 ] ||
+  fail "dc09 did not read the four events of the partner"
+
+echo "interop: 8 events exchanged with the partner in both directions, 4 with a wrong key refused"

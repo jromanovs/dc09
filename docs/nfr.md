@@ -51,7 +51,8 @@ characteristics of ISO/IEC 25010:2011.
   Check: unit tests.
 - Frames built by `dc09` are read by an independent open-source DC-09
   implementation, and its frames by `dc09` (decision 0004). Check: an
-  interoperability test in CI.
+  interoperability test in CI, `scripts/interop` with
+  artis101/sia-dc09-dev-receiver (decision 0011).
 
 ## Portability
 

@@ -64,6 +64,16 @@ jobs:
       - name: make all
         run: make all COMPARE_BRANCH=origin/${{ github.base_ref || 'main' }}
 
+      # An independent implementation, built from the source that was read,
+      # at a fixed commit, exchanges frames with dc09 both ways (decision
+      # 0011). It runs only here, on a machine that ends with the run.
+      - name: Interoperability with artis101/sia-dc09-dev-receiver
+        run: |
+          git clone --quiet https://github.com/artis101/sia-dc09-dev-receiver.git "$RUNNER_TEMP/partner"
+          git -C "$RUNNER_TEMP/partner" checkout --quiet 2108fd0ed0c4b1547bd8d04d038e16873d002272
+          cargo build --quiet --release --locked --manifest-path "$RUNNER_TEMP/partner/Cargo.toml"
+          scripts/interop "$(cabal list-bin dc09)" "$RUNNER_TEMP/partner/target/release/sia-dc09-dev-receiver"
+
   systems:
     name: build and test on ${{ matrix.os }}
     strategy:
