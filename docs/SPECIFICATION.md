@@ -103,7 +103,10 @@ either side, explains frames, and judges a receiver's answers.
   the decrypted region counts as "decryption": a length not a multiple of
   16, characters that are not hexadecimal, no `|` or `]` after the pad, a
   data block, an extended data block or a timestamp that cannot be read,
-  and a missing timestamp (5.5.1.9).
+  and a missing timestamp (5.5.1.9). When the decrypted data starts with
+  `#` and the account of the header, that key opened the frame: the reason
+  then says so and names the field found wrong after decryption, still
+  without decrypted bytes.
 - **ENC-04** A key is given as 32, 48 or 64 hexadecimal digits. A key of
   16, 24 or 32 characters given with the prefix `text:` is used as those
   bytes, for transmitters configured with a text key; the standard
@@ -424,8 +427,8 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
   account. An account the service chose is not chosen again for 24 hours
   after its test (`--quarantine-hours`).
 - **SRV-03** A test lasts 30 minutes (`--test-minutes`) or until its
-  visitor ends it; then its account, its key and its results are deleted.
-  Nothing is written to disk.
+  visitor ends it; then its account, its key and its results are deleted,
+  within a minute after the time ends. Nothing is written to disk.
 - **SRV-04** A frame for an account without a running test gets no answer
   and is not kept.
 - **SRV-05** A frame for a reserved account is answered by the receiver of
@@ -444,7 +447,8 @@ answered. TCP connections to the DC-09 port follow RCV-11 to RCV-13.
 - **SRV-08** A test is bound to its browser by the cookie `__Host-dc09`, 128
   random bits, with `Secure`, `HttpOnly` and `SameSite=Strict`. A request
   that starts or ends a test must carry the page's own `Origin`; another is
-  refused with 403.
+  refused with 403. A browser that holds a running test and starts again
+  gets that test back, not a second one.
 - **SRV-09** Every answer carries a `Content-Security-Policy` that begins
   with `default-src 'none'` and allows scripts and styles of the page's own
   address only, and `Cache-Control: no-store`. The page has no inline
