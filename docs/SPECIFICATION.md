@@ -236,7 +236,10 @@ send a frame, report success, report failure.
 
 - **PAY-01** `SIA-DCS` data is split into the account and the event
   blocks; each block gives its event code and its zone or user number when
-  present. A block that does not follow this form is kept as text.
+  present. Modifiers, two lower-case letters and a value of digits, `:`,
+  `-` or `.` (`id7`, `ri2`, `ti10:20:30`), are blocks of their own, with a
+  `/` after them or without one before the event code, as in annex B.7.
+  A block that does not follow this form is kept as text.
 - **PAY-02** `ADM-CID` data gives the qualifier (new, restore, repeat),
   the three-digit event code, the two-digit group and the three-digit zone
   or user.
