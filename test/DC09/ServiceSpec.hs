@@ -4,7 +4,7 @@ module DC09.ServiceSpec (spec) where
 
 import DC09.Cipher (Key)
 import DC09.Frame (Address (..), Decoded (..), Frame (..), Kind (..), Token (..), decode, encode)
-import DC09.Generators (hexNumber, noon, otherKey, sequenceOf, testKey, wire)
+import DC09.Generators (hexNumber, noon, otherKey, sealedContent, sequenceOf, testKey, wire)
 import DC09.Receiver (Forced (..), Mode (..), Reception (..), force)
 import DC09.Service (accountOf, frameHandler, respond, resultValue, verdict)
 import DC09.Session (Choice (..), SessionId (..), answerIn, defaultRules, newStore, startIn)
@@ -30,6 +30,12 @@ spec = describe "frames of the service" $ do
     let reception = respond (Just testKey) account' noon pad (sealed otherKey)
     (answerKind reception, verdict noon reception)
       `shouldBe` (Nothing, "Refused, no answer: the key of the PE is not the key of this test.")
+  it "SRV-05 says when the key of the test opens a frame and names the fault found in it" $ do
+    let reception = respond (Just testKey) account' noon pad unstamped
+    (answerKind reception, verdict noon reception)
+      `shouldBe` ( Nothing
+                 , "Refused, no answer: the key of the account opens the frame; timestamp: _HH:MM:SS,MM-DD-YYYY expected."
+                 )
   it
     "SRV-05 refuses an event whose time is out of the window and names how far the clock of the PE is off"
     $ do
@@ -82,6 +88,11 @@ spec = describe "frames of the service" $ do
 
 plain :: ByteString
 plain = wire "\"SIA-DCS\"0001L0#1234[#1234|NBA1]"
+
+-- | A burglary event of account 1234 encrypted with the test key, without
+-- the timestamp an encrypted frame must carry.
+unstamped :: ByteString
+unstamped = wire (sealedContent testKey "\"*SIA-DCS\"0002L0#1234" "abcd|#1234|NBA1]")
 
 -- | A burglary event of account 1234 at noon, encrypted with the key.
 sealed :: Key -> ByteString

@@ -17,6 +17,7 @@ import DC09.Frame
   , HexNumber
   , Kind (..)
   , Token (..)
+  , openedByKey
   , readEnvelope
   , readHeader
   )
@@ -76,6 +77,7 @@ verdict clock reception = case (outcome reception, fmap fst (answer reception)) 
     | otherwise -> "Refused, no answer."
   (Left refusal, Just _) -> "Refused, DUH sent: " <> describeRefusal refusal
   (Left refusal, Nothing)
+    | openedByKey refusal -> "Refused, no answer: " <> reason refusal <> "."
     | field refusal == Field.Decryption ->
         "Refused, no answer: the key of the PE is not the key of this test."
     | field refusal == Field.Key -> "Refused, no answer: the PE encrypts, but this test has no key."

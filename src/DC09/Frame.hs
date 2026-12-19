@@ -1,7 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
-{-# LANGUAGE TupleSections #-}
 
 -- | The frame: its fields, the decoder and the encoder (SPECIFICATION.md,
 -- section 2).
@@ -24,6 +23,7 @@ module DC09.Frame
   , Decoded (..)
   , padOf
   , decode
+  , openedByKey
   , encode
   , render
   , readEnvelope
@@ -47,8 +47,9 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (chr, ord, toUpper)
-import Data.Maybe (fromMaybe, maybeToList)
+import Data.Maybe (fromMaybe, listToMaybe, maybeToList)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word16, Word8)
 import Text.Megaparsec
   ( count
@@ -223,7 +224,7 @@ frameParser keysFor = do
     Token _ False -> (\(data', blocks, stamp) -> (Frame token' address' data' blocks stamp, Nothing)) <$> plainBody
     Token _ True ->
       (\((data', blocks, stamp), key') -> (Frame token' address' data' blocks (Just stamp), Just key'))
-        <$> encryptedBody (keysFor (account address'))
+        <$> encryptedBody (account address') (keysFor (account address'))
 
 headerParser :: Rules -> Parser (Token, Address)
 headerParser rules = do
@@ -341,26 +342,47 @@ allowedIn part permitted start text =
 
 -- | The hexadecimal region after the first bracket, decrypted with the
 -- first key that gives a readable text. Every fault inside counts as
--- decryption, and no decrypted byte is shown (ENC-03).
-encryptedBody :: [Key] -> Parser ((ByteString, [ExtendedBlock], Timestamp), Key)
-encryptedBody keys = do
+-- decryption, and no decrypted byte is shown (ENC-03). When a key gives
+-- a text whose data names the account of the header, that key opened the
+-- frame, and the refusal names the fault found after decryption.
+encryptedBody :: HexNumber -> [Key] -> Parser ((ByteString, [ExtendedBlock], Timestamp), Key)
+encryptedBody account' keys = do
   start <- getOffset
   region <- takeRest
   sealed <- case decodeHex region of
     Just bytes | not (ByteString.null bytes) && ByteString.length bytes `mod` 16 == 0 -> pure bytes
     _ -> refuse Field.Decryption start "hexadecimal text of whole blocks of 16 bytes expected"
   when (null keys) $ refuse Field.Key start "no key for the account"
-  case firstOpened sealed keys of
-    Right opened -> pure opened
-    Left why -> refuse Field.Decryption start why
+  let tries = [(key', open sealed key') | key' <- keys]
+  case [(body, key') | (key', Right body) <- tries] of
+    (opened : _) -> pure opened
+    [] ->
+      refuse
+        Field.Decryption
+        start
+        (fromMaybe "no key gives a readable text" (listToMaybe [why | (_, Left (Just why)) <- tries]))
   where
-    firstOpened sealed =
-      foldr
-        (\key' rest -> either (const rest) (Right . (,key')) (open sealed key'))
-        (Left "no key gives a readable text")
     open sealed key' = case decrypt key' sealed of
-      Nothing -> Left ()
-      Just text -> either (const (Left ())) Right (parseWith Field.Decryption 0 decryptedParser text)
+      Nothing -> Left Nothing
+      Just text -> case parseWith Field.Decryption 0 decryptedParser text of
+        Right body -> Right body
+        Left inner
+          | namesAccount text ->
+              Left (Just (keyOpened <> Field.fieldName (field inner) <> ": " <> reason inner))
+          | otherwise -> Left Nothing
+    namesAccount text =
+      ("#" <> Char8.map toUpper (hexText account') <> "|")
+        `ByteString.isPrefixOf` Char8.map toUpper (ByteString.drop 1 (Char8.dropWhile (/= '|') text))
+
+-- | The start of the reason of a refusal after a key of the account opened
+-- the frame (ENC-03).
+keyOpened :: Text
+keyOpened = "the key of the account opens the frame; "
+
+-- | Whether a key of the account opened the refused frame, so that the
+-- fault is in its content and not in the key (ENC-03).
+openedByKey :: Refusal -> Bool
+openedByKey refusal = field refusal == Field.Decryption && keyOpened `Text.isPrefixOf` reason refusal
 
 -- | Pad, @|@, data, @]@, extended data blocks, timestamp. The encrypted
 -- supervision message and acknowledgement of the standard have no @|@

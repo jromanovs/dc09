@@ -226,6 +226,12 @@ spec = do
     it "ENC-03 refuses an encrypted frame without a timestamp" $
       decode (keys testKey) (wire (sealedContent testKey (header "*SIA-DCS") (padded "#78919|NRP]")))
         `shouldSatisfy` refusedAs Field.Decryption
+    it "ENC-03 names the fault when the key of the account opens a frame that has no timestamp" $
+      fmap reason (either Just (const Nothing) (decode (keys testKey) unstamped))
+        `shouldBe` Just "the key of the account opens the frame; timestamp: _HH:MM:SS,MM-DD-YYYY expected"
+    it "ENC-03 says only that no key gives a readable text when the key is another" $
+      fmap reason (either Just (const Nothing) (decode (keys otherKey) unstamped))
+        `shouldBe` Just "no key gives a readable text"
     it "ENC-03 refuses a region that is not hexadecimal or not a multiple of 16 bytes" $
       fmap
         (decode (keys testKey) . wire . (header "*SIA-DCS" <>))
@@ -277,6 +283,7 @@ spec = do
         <> ByteString.drop 9 bytes
     padded text = Char8.replicate (16 - (ByteString.length text + 1) `mod` 16) 'p' <> "|" <> text
     padded' text = Char8.replicate (16 - ByteString.length text `mod` 16) 'p' <> text
+    unstamped = wire (sealedContent testKey (header "*SIA-DCS") (padded "#78919|NRP]"))
     pad16 = ByteString.replicate 16 65
     plainNull = encryptedNull {token = Token Null False, timestamp = Nothing}
     encryptedNull =
