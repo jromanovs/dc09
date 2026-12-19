@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.2
+
+- When a key of the account decrypts a frame but its content is refused, for
+  example because the timestamp is missing, `decode`, `listen` and the page
+  of the test service name that fault; the page no longer says that the key
+  of the PE is wrong (#73).
+- The test service deletes an ended test with its key and results within a
+  minute, not only when the next test starts (#74).
+- A browser that holds a running test and starts again gets that test back,
+  not a second one (#75).
+- The specification and the README say what the code does (#76).
+
 ## v0.1.1
 
 - `decode`, `listen` and the test service read modifiers that stand before
