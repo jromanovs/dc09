@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1
+
+- `decode`, `listen` and the test service read modifiers that stand before
+  the event code without a slash, as in annex B.7 of the standard
+  (`Nid3OG2`): they were kept with the code as one block of text (#62).
+
 ## v0.1.0
 
 The first release: a library and seven commands for SIA DC-09 (2021).
