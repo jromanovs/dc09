@@ -21,8 +21,18 @@ spec = do
     it "PAY-01 splits the data into the account and event blocks with code and zone or user" $
       readEvent SiaDcs "#1234|Nri1/BA01/FA/OP0012"
         `shouldBe` Sia (Just "1234") [Text "ri1", Code "BA" (Just "01"), Code "FA" Nothing, Code "OP" (Just "0012")]
+    it "PAY-01 reads modifiers before the event code without a slash as with one" $
+      fmap (readEvent SiaDcs) ["#1234|Nid7ri2BA015", "#1234|Nid7/ri2/BA015"]
+        `shouldBe` replicate 2 (Sia (Just "1234") [Text "id7", Text "ri2", Code "BA" (Just "015")])
+    it "PAY-01 reads a date and a time before the event code as modifiers" $
+      readEvent SiaDcs "#1234|Nda01-02-26ti10:20:30YT000"
+        `shouldBe` Sia (Just "1234") [Text "da01-02-26", Text "ti10:20:30", Code "YT" (Just "000")]
     it "PAY-01 keeps a block of another form as text" $
-      readEvent SiaDcs "#1234|NBA01x" `shouldBe` Sia (Just "1234") [Text "BA01x"]
+      fmap (readEvent SiaDcs) ["#1234|NBA01x", "#1234|Nid7xyz", "#1234|Nid7^User^BA015"]
+        `shouldBe` [ Sia (Just "1234") [Text "BA01x"]
+                   , Sia (Just "1234") [Text "id7xyz"]
+                   , Sia (Just "1234") [Text "id7^User^BA015"]
+                   ]
   describe "ADM-CID" $ do
     it "PAY-02 gives the qualifier, the event code, the group and the zone" $
       fmap (readEvent AdmCid) ["#1234|1602 00 000", "#1234|3130 01 015", "#1234|6401 02 003"]

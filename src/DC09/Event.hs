@@ -19,7 +19,7 @@ import DC09.Hex (isHexDigit)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
-import Data.Char (isDigit, isSpace, isUpper)
+import Data.Char (isAsciiLower, isDigit, isSpace, isUpper)
 import Data.Map (Map)
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
@@ -50,7 +50,7 @@ data Qualifier = New | Restore | Repeat
 -- | The event in the data block of a frame of this kind.
 readEvent :: Kind -> ByteString -> Event
 readEvent kind' data' = case kind' of
-  SiaDcs -> Sia account' (fmap block (Char8.split '/' (dropNew rest)))
+  SiaDcs -> Sia account' (concatMap blocks (Char8.split '/' (dropNew rest)))
   AdmCid -> maybe (Raw data') (Cid account') (contactId rest)
   _ -> Raw data'
   where
@@ -61,6 +61,30 @@ readEvent kind' data' = case kind' of
             (Just digits, ByteString.drop 1 bar)
       _ -> (Nothing, data')
     dropNew text = fromMaybe text (Char8.stripPrefix "N" text)
+
+-- | The blocks of one part of the data between slashes. Modifiers, two
+-- lower-case letters and a value such as @id7@ or @ti10:20:30@, may stand
+-- before the event code without a slash, as in annex B.7 of the standard;
+-- they give the same blocks as with one (PAY-01).
+blocks :: ByteString -> [Block]
+blocks text = case modifiers text of
+  (found@(_ : _), rest)
+    | Code {} <- block rest -> fmap Text found <> [block rest]
+  _ -> [block text]
+
+-- | The modifiers at the start of a part, and what follows them.
+modifiers :: ByteString -> ([ByteString], ByteString)
+modifiers text = case Char8.splitAt 2 text of
+  (name, after)
+    | ByteString.length name == 2
+    , Char8.all isAsciiLower name
+    , (value, rest) <- Char8.span isValue after
+    , not (ByteString.null value) ->
+        let (more, rest') = modifiers rest
+         in (name <> value : more, rest')
+  _ -> ([], text)
+  where
+    isValue c = isDigit c || c `elem` [':', '-', '.']
 
 block :: ByteString -> Block
 block text = case Char8.splitAt 2 text of
