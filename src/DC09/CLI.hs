@@ -27,7 +27,7 @@ import Control.Exception
   , throwIO
   , try
   )
-import Control.Monad (void, when)
+import Control.Monad (forever, void, when)
 import Crypto.Random (getRandomBytes)
 import DC09.Check
   ( Case (..)
@@ -946,7 +946,12 @@ serveCommand environment format' options =
       forkIO $
         try (runWeb (webHost options) (webPort options) pageReady (application web))
           >>= finish . either (failed "the page cannot be served: ") Right
-    result <- takeMVar outcome `finally` (killThread receiving >> killThread paging)
+    -- Ended tests are deleted every minute, not only when a test starts (SRV-03).
+    sweeping <-
+      forkIO . forever $
+        threadDelay 60000000 >> now environment >>= Session.expireIn store (serveRules options)
+    result <-
+      takeMVar outcome `finally` (killThread receiving >> killThread paging >> killThread sweeping)
     either (\why -> complain environment why >> pure Exit.Arguments) (const (pure Exit.Success)) result
 
 checkCommand :: Environment -> Format -> CheckOptions -> IO Outcome

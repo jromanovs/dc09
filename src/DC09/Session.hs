@@ -27,6 +27,7 @@ module DC09.Session
   , newStore
   , startIn
   , endIn
+  , expireIn
   , lookupIn
   , recordIn
   , answerIn
@@ -292,6 +293,11 @@ startIn (Store variable) rules now address' name key' choice = atomically $ do
 
 endIn :: Store a -> UTCTime -> SessionId -> IO ()
 endIn (Store variable) now name = atomically (modifyTVar' variable (end now name))
+
+-- | Deletes the tests that have ended by time, with their keys and results,
+-- so that they do not wait in memory for the next start (SRV-03).
+expireIn :: Store a -> Rules -> UTCTime -> IO ()
+expireIn (Store variable) rules now = atomically (modifyTVar' variable (expire rules now))
 
 lookupIn :: Store a -> (Table a -> b) -> IO b
 lookupIn (Store variable) look = look <$> readTVarIO variable

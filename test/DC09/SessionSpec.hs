@@ -12,18 +12,23 @@ import DC09.Session
   , Rules (..)
   , Session (..)
   , SessionId (..)
+  , Store
   , Table
   , candidates
   , claim
   , defaultRules
   , emptyTable
   , end
+  , expireIn
   , forAccount
+  , lookupIn
+  , newStore
   , record
   , resultsAfter
   , sessionOf
   , setAnswer
   , start
+  , startIn
   )
 import Data.ByteString qualified as ByteString
 import Data.List (unfoldr)
@@ -77,6 +82,11 @@ spec = describe "tests of the service" $ do
       , isNothing (forAccount noon ours (end noon (SessionId "a") one))
       )
       `shouldBe` (True, True, True)
+  it "SRV-03 deletes an ended test, its key and its results, without waiting for a new start" $ do
+    store <- newStore :: IO (Store Text)
+    _ <- startIn store defaultRules noon "198.51.100.1" (SessionId "a") Nothing (Own ours)
+    expireIn store defaultRules (later (duration defaultRules))
+    lookupIn store (sessionOf (SessionId "a")) >>= (`shouldSatisfy` isNothing)
   it "SRV-04 finds no test for an account that no visitor reserved" $
     forAccount noon ours (emptyTable :: Table Text) `shouldSatisfy` isNothing
   it "SRV-05 keeps the results of a test in order, at most as many as the rules say" $ do
