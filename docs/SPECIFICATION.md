@@ -63,7 +63,7 @@ either side, explains frames, and judges a receiver's answers.
   and in the encrypted region (5.4.7, revision notes of 2021); the encoder
   writes upper case.
 - **FRM-09** The data block of a plain frame does not start with `|`
-  (5.4.4.2, 5.5.1.7); one that does is refused.
+  (5.4.4.3, 5.5.1.7); one that does is refused.
 - **FRM-10** A wrong checksum is not a refusal: the decoded value carries
   the checksum received and the one computed, so that `decode` shows both
   and the receiver applies RCV-02.
@@ -92,7 +92,7 @@ either side, explains frames, and judges a receiver's answers.
   brings the encrypted region to a multiple of 16 bytes, is 16 bytes long
   when the region is already a multiple, contains no `|`, `[` or `]`, and
   comes from a cryptographic random source (5.4.4). The standard requires
-  the `|` in every encrypted message (5.4.4.2) but shows the encrypted
+  the `|` in every encrypted message (5.4.4.3) but shows the encrypted
   supervision message and acknowledgement without it (5.5.2.1, 5.5.3.1):
   the encoder always writes the `|`, the decoder accepts both forms.
   Check: a property that every pad meets these conditions, and a test that
@@ -119,8 +119,9 @@ either side, explains frames, and judges a receiver's answers.
   or time that does not exist is refused with "timestamp".
 - **TIM-02** An encrypted frame is on time when its timestamp is at most
   20 seconds ahead of the receiver's clock and at most 40 seconds behind
-  it (5.5.1.9). Both limits are settings with these defaults. The timestamp
-  of a plain frame is read and not compared with the clock.
+  it (5.5.1.9). Both limits are fields of the receiver's settings in the
+  library with these defaults; no command-line option changes them. The
+  timestamp of a plain frame is read and not compared with the clock.
 
 ## 6. Receiver
 
@@ -297,8 +298,8 @@ send a frame, report success, report failure.
 - **CLI-05** `dc09 probe HOST:PORT` sends one supervision message, makes
   one attempt, waits 10 seconds unless set, and prints one line: `OK` or
   `FAIL`, the answer, and the time to it in milliseconds. The time to
-  open a TCP connection counts against the timeout of `probe`, as it does
-  for the first attempt of `send` and for `check`.
+  open a TCP connection counts against the timeout of `probe`; for `send`
+  and `check` the timeout starts when a frame is sent.
 - **CLI-06** Every command prints text, or JSON with `--format json`: one
   JSON object a line. With `--color auto`, the default, text has terminal
   colours when standard output is a terminal and `NO_COLOR` is unset or

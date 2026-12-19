@@ -34,7 +34,9 @@ receivers; none of them judges a receiver's answers against these rules.
 The library holds the protocol as pure functions: frame, checksum, cipher,
 timestamp, and the decisions of a receiver and of a transmitter. Sockets,
 the keychain, the clock, the random source and the terminal are reached
-from three modules only (decision 0003).
+from `DC09.CLI`, `DC09.Network` and `DC09.Keychain` (decision 0003), and
+for the test service from `DC09.Session`, `DC09.Service` and `DC09.Web`
+(decision 0010).
 
 ## Download
 
