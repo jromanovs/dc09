@@ -107,14 +107,18 @@ route web request' = case (requestMethod request', pathInfo request') of
     traverse_' = maybe (pure ())
 
 -- | Starts a test for the browser and sets its cookie (SRV-02, SRV-06, SRV-08).
+-- A browser that holds a running test gets that test back, so that it
+-- cannot leave a test it can no longer end.
 starting :: Web -> Request -> IO Response
 starting web request' = do
+  clock <- now web
+  held <- (>>= runningAt clock) <$> visitorTest web request'
   body <- limitedBody 1024 request'
-  case body >>= parseStart of
-    Nothing -> pure (json status400 (problem "badRequest") [])
-    Just (Left ()) -> pure (json status400 (problem "badAccount") [])
-    Just (Right (choice, bits)) -> do
-      clock <- now web
+  case (held, body >>= parseStart) of
+    (Just session, _) -> pure (json status200 (state web clock 0 (Just session)) [])
+    (Nothing, Nothing) -> pure (json status400 (problem "badRequest") [])
+    (Nothing, Just (Left ())) -> pure (json status400 (problem "badAccount") [])
+    (Nothing, Just (Right (choice, bits))) -> do
       name <- SessionId . decodeLatin1 . encodeHex <$> random web 16
       key' <- newKey bits
       offered <- case choice of
@@ -197,16 +201,19 @@ parseStart body = do
             (makeHexNumber (encodeUtf8 (Text.toUpper digits)))
       | otherwise -> Left ()
 
+-- | The test if it has not ended at this time.
+runningAt :: UTCTime -> Session a -> Maybe (Session a)
+runningAt clock session = if Session.ends session > clock then Just session else Nothing
+
 -- | The state the script shows: the test of the browser, if any, with the
 -- results after the number given.
 state :: Web -> UTCTime -> Int -> Maybe (Session Value) -> Value
 state web clock after found =
   object
     [ "minutes" .= (round (duration (rules web) / 60) :: Int)
-    , "test" .= fmap test (keepRunning =<< found)
+    , "test" .= fmap test (runningAt clock =<< found)
     ]
   where
-    keepRunning session = if Session.ends session > clock then Just session else Nothing
     test session =
       object
         [ "account" .= decodeLatin1 (hexText (Session.account session))

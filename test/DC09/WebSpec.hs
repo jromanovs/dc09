@@ -77,6 +77,13 @@ spec = describe "the page of the service" $ do
     (_, _, mine) <- get app [("Cookie", cookiePair headers)] "/test"
     (_, _, other) <- get app [("Cookie", "__Host-dc09=0123456789ABCDEF0123456789ABCDEF")] "/test"
     fmap accountOf' [mine, other] `shouldBe` [Just "7316", Nothing]
+  it "SRV-08 answers a second start from a browser that holds a running test with that test" $ do
+    app <- service
+    (_, headers, first) <- post app [] "{\"account\":null,\"keyBits\":0}"
+    (status, again, second) <-
+      post app [("Cookie", cookiePair headers)] "{\"account\":null,\"keyBits\":0}"
+    (statusCode status, cookieSet again, accountOf' second == accountOf' first)
+      `shouldBe` (200, "", True)
   it "SRV-08 refuses a request that changes a test without the page's own Origin" $ do
     app <- service
     (missing, _, _) <- request app "POST" [("Host", "localhost:8080")] "/test" ownAccount
