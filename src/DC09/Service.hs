@@ -40,6 +40,7 @@ import Data.Aeson (Value, object, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Map qualified as Map
+import Data.Maybe (isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -99,7 +100,7 @@ resultValue :: UTCTime -> Protocol -> Text -> Maybe Names -> Maybe Forced -> Rec
 resultValue clock protocol' peer names forced reception =
   object
     [ "time" .= clock
-    , "accepted" .= (null forced && maybe False ((== Ack) . kind . token . fst) (answer reception))
+    , "accepted" .= (isNothing forced && maybe False ((== Ack) . kind . token . fst) (answer reception))
     , "verdict" .= maybe (verdict clock reception) forcedVerdict forced
     , "forced" .= fmap forcedName forced
     , "frame" .= recordValue (heardRecord protocol' peer names reception)
@@ -141,7 +142,7 @@ frameHandler store rules now random names protocol' peer bytes = case accountOf 
         pad <- random 16
         let ruled = respond (fmap fst (Session.key session)) account' clock pad bytes
         -- Only a frame the rules answer takes a forced answer (RCV-14).
-        forced <- if null (answer ruled) then pure Nothing else claimIn store (sessionId session)
+        forced <- if isNothing (answer ruled) then pure Nothing else claimIn store (sessionId session)
         let reception = maybe ruled (\chosen -> force chosen clock ruled) forced
         pure
           ( fmap snd (answer reception)

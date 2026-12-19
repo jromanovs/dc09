@@ -18,7 +18,7 @@ import DC09.Frame (HexNumber, hexText, makeHexNumber)
 import DC09.Hex (encodeHex)
 import DC09.Network (hostOf)
 import DC09.Page (pageCss, pageHtml, pageJs)
-import DC09.Receiver (Forced, Mode (..), forcedName, forcing)
+import DC09.Receiver (Mode (..), allForced, forcedName, forcing)
 import DC09.Session
   ( Choice (..)
   , Refused (..)
@@ -159,7 +159,7 @@ parseAnswer body = do
   case word of
     Nothing -> pure ByRules
     Just given -> do
-      chosen <- lookup given [(forcedName forced', forced') | forced' <- [minBound .. maxBound :: Forced]]
+      chosen <- lookup given [(forcedName forced', forced') | forced' <- allForced]
       guard (all (\n -> n >= 1 && n <= 1000) count)
       pure (Forcing chosen count)
 

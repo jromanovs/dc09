@@ -15,6 +15,7 @@ module DC09.Receiver
   , Forced (..)
   , Mode (..)
   , forcedName
+  , allForced
   , forcing
   , force
   ) where
@@ -70,7 +71,7 @@ data Reception = Reception {outcome :: Either Refusal Decoded, answer :: Maybe (
 -- | An answer sent on purpose in place of the rules' answer, to watch how a
 -- transmitter repeats a frame and handles NAK and DUH (RCV-14).
 data Forced = Silence | ForcedNak | ForcedDuh | WrongChecksum | WrongLength
-  deriving (Eq, Show, Bounded, Enum)
+  deriving (Eq, Show)
 
 -- | The rules' answers, or a forced answer to every frame or to the first
 -- ones (RCV-14).
@@ -84,6 +85,11 @@ forcedName ForcedNak = "nak"
 forcedName ForcedDuh = "duh"
 forcedName WrongChecksum = "wrong-checksum"
 forcedName WrongLength = "wrong-length"
+
+-- | Every forced answer, in the order of the options and of the page. A list
+-- in place of a derived @Enum@, whose @succ@, @pred@ and @toEnum@ are partial.
+allForced :: [Forced]
+allForced = [Silence, ForcedNak, ForcedDuh, WrongChecksum, WrongLength]
 
 -- | What the mode sends after this many forced answers.
 forcing :: Mode -> Int -> Maybe Forced

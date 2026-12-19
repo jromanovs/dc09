@@ -160,7 +160,7 @@ start rules now address' name key' choice table0
   | Map.size (active table) >= tests rules = Left TooManyTests
   | Map.size (Map.filter ((== address') . address) (active table)) >= perAddress rules =
       Left TooManyFromAddress
-  | length (Map.findWithDefault [] address' (started table)) >= startsPerHour rules =
+  | atLeast (startsPerHour rules) (Map.findWithDefault [] address' (started table)) =
       Left TooManyStarts
   | otherwise = case choice of
       Own account' -> case Map.lookup account' (active table) of
@@ -188,6 +188,10 @@ start rules now address' name key' choice table0
               , started = Map.insertWith (<>) address' [now] (started t)
               }
           )
+
+-- | Whether the list holds at least this many items, without counting the rest.
+atLeast :: Int -> [b] -> Bool
+atLeast count items = count <= 0 || not (null (drop (count - 1) items))
 
 -- | Ends the visitor's test now: its account, key and results are gone (SRV-03).
 end :: UTCTime -> SessionId -> Table a -> Table a

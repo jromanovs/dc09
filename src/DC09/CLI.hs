@@ -80,7 +80,15 @@ import DC09.Network
   , sendBytes
   , serve
   )
-import DC09.Receiver (Forced, Reception (..), defaultSettings, force, forcedName, forcing, receive)
+import DC09.Receiver
+  ( Reception (..)
+  , allForced
+  , defaultSettings
+  , force
+  , forcedName
+  , forcing
+  , receive
+  )
 import DC09.Receiver qualified as Receiver
 import DC09.Refusal (Refusal (..))
 import DC09.Refusal qualified as Field
@@ -490,7 +498,7 @@ answeringOptions =
           )
       )
   where
-    forcedWords = [(Text.unpack (forcedName forced'), forced') | forced' <- [minBound .. maxBound :: Forced]]
+    forcedWords = [(Text.unpack (forcedName forced'), forced') | forced' <- allForced]
 
 serveOptions :: Parser ServeOptions
 serveOptions =
